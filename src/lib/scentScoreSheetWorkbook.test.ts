@@ -7,9 +7,9 @@ import { buildScentPages } from './scentScoreSheetLayout';
 import { createScentScoreSheetWorkbook, getScentClassFontSize } from './scentScoreSheetWorkbook';
 
 test('uses the largest fitting class-label font for the fixed score-sheet header cell', () => {
-  assert.equal(getScentClassFontSize('Patrol 1'), 42);
-  assert.equal(getScentClassFontSize('Private Investigator'), 32);
-  assert.equal(getScentClassFontSize('A deliberately very long scent class title'), 24);
+  assert.equal(getScentClassFontSize('Patrol 1'), 46);
+  assert.equal(getScentClassFontSize('Private Investigator'), 34);
+  assert.equal(getScentClassFontSize('A deliberately very long scent class title'), 26);
 });
 
 test('Excel output has blank first round, merged identity, duplicated scent boxes and fixed Letter sizing', () => {
@@ -26,6 +26,7 @@ test('Excel output has blank first round, merged identity, duplicated scent boxe
   assert.equal(sheet.S14.v,''); assert.equal(sheet.T14.v,'');
   assert.ok(!sheet['!merges']?.some((m) => m.s.r >= 11 && m.s.c <= 18 && m.e.c >= 19));
   assert.match(sheet.C12.v,/Handler\nDog/);
+  assert.ok(sheet['!merges']?.some((m) => XLSX.utils.encode_range(m)==='G2:L3'));
   assert.ok(sheet['!merges']?.some((m) => XLSX.utils.encode_range(m)==='C12:F13'));
   assert.match(sheet.A6.v,/Round 1/); assert.match(sheet.A8.v,/Round 2/);
   const xml=strFromU8(unzipSync(bytes)['xl/worksheets/sheet1.xml']);

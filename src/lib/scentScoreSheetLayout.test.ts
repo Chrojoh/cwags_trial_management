@@ -26,15 +26,24 @@ test('page breaks never split dog blocks, all selections preserved', () => {
   assert.equal(pages.flatMap((p) => p.dogs.flatMap((d) => d.lines.filter(Boolean))).length, 34);
   assert.equal(SCENT_ROW_HEIGHT, 40 * 1.25);
 });
-test('same displayed class combines despite separate class records or judges', () => {
+test('same displayed class combines when adjacent rounds have the same judge', () => {
   const changed = [
     { ...rounds[0], class_id: 'class-round-1', judge_name: 'Judge A' },
-    { ...rounds[1], class_id: 'class-round-2', judge_name: 'Judge B' },
+    { ...rounds[1], class_id: 'class-round-2', judge_name: 'Judge A' },
   ];
   const paired = buildScentPages(changed, [line(1), line(2)]);
   assert.equal(paired.length, 1);
   assert.deepEqual(paired[0].rounds.map((round) => round.round_number), [1, 2]);
-  assert.equal(paired[0].judge, 'R1: Judge A / R2: Judge B');
+  assert.equal(paired[0].judge, 'Judge A');
+});
+test('different judges receive separate sheets even for the same class', () => {
+  const changed = [
+    { ...rounds[0], class_id: 'class-round-1', judge_name: 'Judge A' },
+    { ...rounds[1], class_id: 'class-round-2', judge_name: 'Judge B' },
+  ];
+  const pages = buildScentPages(changed, [line(1), line(2)]);
+  assert.deepEqual(pages.map((page) => page.rounds.map((round) => round.round_number)), [[1], [2]]);
+  assert.deepEqual(pages.map((page) => page.judge), ['Judge A', 'Judge B']);
 });
 test('different displayed classes or trial days do not combine', () => {
   const differentClass = [{ ...rounds[0] }, { ...rounds[1], class_name: 'Patrol 2' }];

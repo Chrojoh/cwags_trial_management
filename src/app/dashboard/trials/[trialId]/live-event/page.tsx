@@ -359,7 +359,9 @@ export default function LiveEventManagementPage() {
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
   const [savingScore, setSavingScore] = useState(false);
   const [isExportProcessing, setIsExportProcessing] = useState(false);
-  const [exportType, setExportType] = useState<'running-order' | 'score-sheets' | 'beta-running-order'>('running-order');
+  const [exportType, setExportType] = useState<
+    'running-order' | 'score-sheets' | 'judge-signature-sheets' | 'beta-running-order'
+  >('running-order');
   const [showBetaSetup, setShowBetaSetup] = useState(false);
   const [betaDayId, setBetaDayId] = useState('');
   const [betaRingNames, setBetaRingNames] = useState<string[]>(['Ring 1']);
@@ -2588,6 +2590,61 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
     }
   };
 
+  const exportJudgeSignatureSheets = () => {
+    if (!trial) return;
+    setIsExportProcessing(true);
+    setExportType('judge-signature-sheets');
+    setSelectedPrintDay(null);
+    setShowDaySelector(true);
+  };
+
+  const exportJudgeSignatureSheetsForDay = async (dayId: string) => {
+    if (!trial) return;
+    try {
+      const selectedDay = availableDays.find((day) => day.id === dayId);
+      if (!selectedDay) throw new Error('Selected trial day was not found.');
+
+      const { data } = await getSupabaseBrowser().auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error('Please sign in again before exporting signature sheets.');
+      const response = await fetch(`/api/trials/${trialId}/post-trial-package`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const model = await response.json().catch(() => null);
+      if (!response.ok || !model) {
+        throw new Error(model?.error || 'Unable to load judge assignments.');
+      }
+
+      const judges = model.judges
+        .map((judge: { name: string; assignments: Array<{ trialDate: string; className: string; roundNumber: number }> }) => ({
+          ...judge,
+          assignments: judge.assignments.filter((assignment) => assignment.trialDate === selectedDay.trial_date),
+        }))
+        .filter((judge: { assignments: unknown[] }) => judge.assignments.length > 0);
+      if (judges.length === 0) {
+        throw new Error('No judge assignments were found for this trial day.');
+      }
+
+      const { createJudgeSignaturePagesPdf } = await import('@/lib/postTrialPackageExport');
+      const bytes = await createJudgeSignaturePagesPdf({ ...model, judges });
+      const blob = new Blob([new Uint8Array(bytes).buffer], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${trial.trial_name.replace(/[^a-zA-Z0-9]/g, '_')}-Judge-Signature-Pages-${selectedDay.trial_date}.pdf`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      setShowDaySelector(false);
+      setSelectedPrintDay(null);
+    } catch (error) {
+      console.error('Error exporting judge signature sheets:', error);
+      alert(error instanceof Error ? error.message : 'Failed to export judge signature sheets.');
+    } finally {
+      setIsExportProcessing(false);
+    }
+  };
+
   // Score Sheet Formatting
 
   const exportScoreSheetsForDay = async (
@@ -3648,6 +3705,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                         <FileDown className="h-4 w-4 mr-2" />
                         Export Score Sheets
                       </Button>
+                      <Button onClick={exportJudgeSignatureSheets} variant="outline">
+                        <FileText className="h-4 w-4 mr-2" />
+                        Judge Signature Sheets
+                      </Button>
                     </div>
                   </div>
                 </CardHeader>
@@ -4471,6 +4532,8 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   ? 'Select Day to Export Running Order'
                   : exportType === 'beta-running-order'
                     ? 'Select Day to Export Beta Running Order'
+                    : exportType === 'judge-signature-sheets'
+                      ? 'Select Day for Judge Signature Sheets'
                     : 'Select Day to Export Score Sheets'}
               </h3>
               <Button variant="ghost" size="sm" onClick={() => setShowDaySelector(false)}>
@@ -4540,6 +4603,8 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                       exportRunningOrderToExcel(day.id);
                     } else if (exportType === 'beta-running-order') {
                       openBetaSetup(day.id);
+                    } else if (exportType === 'judge-signature-sheets') {
+                      void exportJudgeSignatureSheetsForDay(day.id);
                     }
                   }}
                 >

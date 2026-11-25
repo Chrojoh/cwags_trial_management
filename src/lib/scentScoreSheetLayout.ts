@@ -41,9 +41,9 @@ export function buildScentPages(
 ): ScentPage[] {
   const groups = new Map<string, ScentRound[]>();
   for (const round of rounds.filter((item) => item.class_type === 'scent')) {
-    // Trial setup can store each offered round as its own class record, and a
-    // class may use a different judge in each round. Neither should prevent
-    // consecutive rounds of the same displayed class from sharing a sheet.
+    // Trial setup can store each offered round as its own class record. Match
+    // the displayed class here; whether consecutive rounds can share a sheet
+    // is decided below from their assigned judge.
     const key = JSON.stringify([
       round.trial_day_id,
       round.class_name.trim().toLocaleLowerCase(),
@@ -53,8 +53,19 @@ export function buildScentPages(
   const pages: ScentPage[] = [];
   for (const group of groups.values()) {
     const ordered = [...group].sort((a, b) => (a.round_number || 1) - (b.round_number || 1));
-    for (let offset = 0; offset < ordered.length; offset += roundsPerSheet) {
-      const pair = ordered.slice(offset, offset + roundsPerSheet);
+    for (let offset = 0; offset < ordered.length;) {
+      const firstRound = ordered[offset];
+      const nextRound = ordered[offset + 1];
+      // A two-round sheet is a single judge's working sheet.  Do not put
+      // different judges on one form, even where the displayed class and
+      // trial day match.  The other judge receives their own sheet instead.
+      const firstJudge = firstRound.judge_name?.trim();
+      const sameJudge = Boolean(firstJudge)
+        && firstJudge.toLocaleLowerCase() === (nextRound?.judge_name?.trim() || '').toLocaleLowerCase();
+      const pair = roundsPerSheet === 2 && nextRound && sameJudge
+        ? [firstRound, nextRound]
+        : [firstRound];
+      offset += pair.length;
       const dogs = new Map<string, ScentPage['dogs'][number]>();
       const seen = new Set<string>();
       for (const line of lines) {
@@ -83,11 +94,7 @@ export function buildScentPages(
       const pageCount = Math.max(1, Math.ceil(sorted.length / capacity));
       for (let page = 0; page < pageCount; page++) pages.push({
         className: pair[0].class_name,
-        judge: pair.length === 1
-          ? pair[0].judge_name || 'TBA'
-          : pair
-              .map((round) => `R${round.round_number || 1}: ${round.judge_name || 'TBA'}`)
-              .join(' / '),
+        judge: pair[0].judge_name || 'TBA',
         rounds: pair, dogs: sorted.slice(page * capacity, (page + 1) * capacity),
         capacity, page: page + 1, pageCount,
       });

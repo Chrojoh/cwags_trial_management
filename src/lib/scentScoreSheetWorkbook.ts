@@ -7,11 +7,11 @@ import { SCENT_BLUE, SCENT_FAULTS, SCENT_ROW_HEIGHT, type ScentPage } from './sc
 // the same, needlessly small font.
 export function getScentClassFontSize(className: string): number {
   const length = className.trim().length;
-  if (length <= 10) return 42;
-  if (length <= 16) return 36;
-  if (length <= 23) return 32;
-  if (length <= 30) return 28;
-  return 24;
+  if (length <= 10) return 46;
+  if (length <= 16) return 40;
+  if (length <= 23) return 34;
+  if (length <= 30) return 30;
+  return 26;
 }
 
 export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, logo?: Uint8Array): Uint8Array {
@@ -27,7 +27,9 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
     data[1][4] = 'CLASS:'; data[1][6] = page.className;
     data[3][4] = 'ROUNDS'; data[3][6] = page.rounds.map((round) => round.round_number || 1).join(', ');
     data[3][10] = 'JUDGE:'; data[3][12] = page.judge;
-    const merges = ['A1:K1','L1:O1','P1:T1','E2:F2','G2:L2','E4:F4','G4:J4','K4:L4','M4:T4'].map(XLSX.utils.decode_range);
+    // The Class cell uses its otherwise-blank row below too, giving the class
+    // label a taller, more legible header without changing the score grid.
+    const merges = ['A1:K1','L1:O1','P1:T1','E2:F2','G2:L3','E4:F4','G4:J4','K4:L4','M4:T4'].map(XLSX.utils.decode_range);
     page.rounds.forEach((round, index) => {
       const row = 5 + index * 2;
       for (let scent = 0; scent < 4; scent++) {
@@ -71,7 +73,14 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
       const fontSize = row === 0 ? 34 : row === 3 ? (col === 4 ? 22 : 26) : row >= 5 && row < header - 1 ? 28 : row === 1 && col === 6 ? getScentClassFontSize(page.className) : row === 1 ? 28 : 18;
       sheet[address].s = {
         font: { name: 'Calibri', sz: row >= firstData && col >= 18 ? 28 : fontSize, bold: row >= firstData && col >= 18 ? false : row < header - 1 || row === header },
-        alignment: { horizontal: row === 0 ? (col >= 11 && col <= 14 ? 'right' : 'left') : row === 1 ? (col === 4 ? 'right' : 'left') : row === 3 ? (col === 4 ? 'right' : 'left') : 'center', vertical: row >= 5 && row < header - 1 ? 'top' : 'center', wrapText: !(row === 0 || (row === 3 && col === 4)), shrinkToFit: false },
+        alignment: {
+          horizontal: row === 0 ? (col >= 11 && col <= 14 ? 'right' : 'left') : row === 1 ? (col === 4 ? 'right' : 'left') : row === 3 ? (col === 4 ? 'right' : 'left') : 'center',
+          vertical: row >= 5 && row < header - 1 ? 'top' : 'center',
+          // M4:T4 is a single merged Judge cell. Keep the judge's name to one
+          // line and let Excel reduce it only when it needs to fit.
+          wrapText: !(row === 0 || (row === 3 && (col === 4 || col === 12))),
+          shrinkToFit: row === 3 && col === 12,
+        },
         fill: { fgColor: { rgb: blue ? SCENT_BLUE : row === header ? 'D3D3D3' : 'FFFFFF' } },
         border: row >= 5 ? Object.fromEntries(['top','bottom','left','right'].map((side) => {
           const inDogBlock = row >= firstData;
