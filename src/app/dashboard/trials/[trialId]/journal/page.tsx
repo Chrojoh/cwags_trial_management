@@ -40,6 +40,7 @@ interface JournalEntry {
     | 'capacity_changed'
     | 'round_configuration_changed'
     | 'entry_status_changed'
+    | 'entry_type_changed'
     | 'entry_confirmed'
     | 'entry_waitlisted'
     | 'live_event_entry_added'
@@ -140,6 +141,7 @@ export default function TrialJournalPage() {
             'capacity_changed',
             'round_configuration_changed',
             'entry_status_changed',
+            'entry_type_changed',
             'entry_confirmed',
             'entry_waitlisted',
             'live_event_entry_added',
@@ -294,6 +296,22 @@ export default function TrialJournalPage() {
             cwags_number: snapshot.cwags_number || 'Unknown',
             description: `Entry status changed from ${snapshot.previous_status || 'unknown'} to ${snapshot.resulting_status || snapshot.requested_status}`,
             amount: snapshot.total_fee || 0,
+            entry_id: activity.entry_id,
+            snapshot,
+          });
+        } else if (activity.activity_type === 'entry_type_changed') {
+          const before = String(snapshot.before || 'regular').toUpperCase();
+          const after = String(snapshot.after || 'regular').toUpperCase();
+          const fee = Number(snapshot.fee || 0);
+          entries.push({
+            id: activity.id,
+            timestamp: activity.created_at,
+            type: 'entry_type_changed',
+            handler_name: snapshot.handler_name || activity.user_name || 'Unknown',
+            dog_call_name: snapshot.dog_call_name || 'Unknown',
+            cwags_number: snapshot.cwags_number || '',
+            description: `Entry type changed from ${before} to ${after}${fee ? `; new run fee: ${formatCurrency(fee)}` : ''} by ${activity.user_name || 'Unknown user'}`,
+            amount: fee,
             entry_id: activity.entry_id,
             snapshot,
           });
@@ -721,6 +739,8 @@ export default function TrialJournalPage() {
         return <FileEdit className="h-5 w-5 text-green-700" />;
       case 'entry_status_changed':
         return <FileEdit className="h-5 w-5 text-amber-600" />;
+      case 'entry_type_changed':
+        return <RefreshCw className="h-5 w-5 text-purple-700" />;
       default:
         return <FileEdit className="h-5 w-5 text-gray-600" />;
     }
@@ -758,6 +778,8 @@ export default function TrialJournalPage() {
         return 'bg-green-100 text-green-900';
       case 'entry_status_changed':
         return 'bg-amber-100 text-amber-800';
+      case 'entry_type_changed':
+        return 'bg-purple-100 text-purple-800';
       default:
         return 'bg-gray-100 text-gray-800';
     }
@@ -927,6 +949,7 @@ export default function TrialJournalPage() {
               <option value="capacity_changed">Capacity Changes</option>
               <option value="round_configuration_changed">Round Setup Changes</option>
               <option value="entry_status_changed">Status Changes</option>
+              <option value="entry_type_changed">Regular / FEO Changes</option>
               <option value="selection_waitlisted">Waitlisted Selections</option>
               <option value="running_order_changed">Running Order Changes</option>
               <option value="score_recorded">Scores Recorded</option>

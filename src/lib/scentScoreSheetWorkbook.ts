@@ -2,6 +2,18 @@ import XLSX from 'xlsx-js-style';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { SCENT_BLUE, SCENT_FAULTS, SCENT_ROW_HEIGHT, type ScentPage } from './scentScoreSheetLayout';
 
+// G2:L2 is six score-sheet columns wide.  Use the largest readable class
+// label that fits that fixed printed area instead of making every class use
+// the same, needlessly small font.
+export function getScentClassFontSize(className: string): number {
+  const length = className.trim().length;
+  if (length <= 10) return 42;
+  if (length <= 16) return 36;
+  if (length <= 23) return 32;
+  if (length <= 30) return 28;
+  return 24;
+}
+
 export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, logo?: Uint8Array): Uint8Array {
   const workbook = XLSX.utils.book_new();
   for (const [pageIndex, page] of pages.entries()) {
@@ -52,11 +64,11 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
     const sheet = XLSX.utils.aoa_to_sheet(data);
     sheet['!merges'] = merges;
     sheet['!cols'] = Array.from({ length: 20 }, () => ({ wch: 8 }));
-    sheet['!rows'] = data.map((_, row) => ({ hpt: row >= firstData ? SCENT_ROW_HEIGHT : row >= 5 && row < header - 1 ? 80 : row >= header - 1 ? 43 : row === 2 || row === 4 ? 15 : 36 }));
+    sheet['!rows'] = data.map((_, row) => ({ hpt: row >= firstData ? SCENT_ROW_HEIGHT : row >= 5 && row < header - 1 ? 80 : row >= header - 1 ? 43 : row === 1 ? 48 : row === 2 || row === 4 ? 15 : 36 }));
     for (let row = 0; row < rows; row++) for (let col = 0; col < 20; col++) {
       const address = XLSX.utils.encode_cell({ r: row, c: col });
       const blue = paired && ((row === 7 || row === 8) || (row >= firstData && (row - firstData) % 2 === 1 && !(col >= 2 && col <= 5)));
-      const fontSize = row === 0 ? 34 : row === 3 ? (col === 4 ? 22 : 26) : row >= 5 && row < header - 1 ? 28 : row === 1 ? 28 : 18;
+      const fontSize = row === 0 ? 34 : row === 3 ? (col === 4 ? 22 : 26) : row >= 5 && row < header - 1 ? 28 : row === 1 && col === 6 ? getScentClassFontSize(page.className) : row === 1 ? 28 : 18;
       sheet[address].s = {
         font: { name: 'Calibri', sz: row >= firstData && col >= 18 ? 28 : fontSize, bold: row >= firstData && col >= 18 ? false : row < header - 1 || row === header },
         alignment: { horizontal: row === 0 ? (col >= 11 && col <= 14 ? 'right' : 'left') : row === 1 ? (col === 4 ? 'right' : 'left') : row === 3 ? (col === 4 ? 'right' : 'left') : 'center', vertical: row >= 5 && row < header - 1 ? 'top' : 'center', wrapText: !(row === 0 || (row === 3 && col === 4)), shrinkToFit: false },
@@ -99,10 +111,10 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
     for (let n = 1; n <= pages.length; n++) {
       const sheetPath = `xl/worksheets/sheet${n}.xml`;
       let xml = strFromU8(zip[sheetPath]);
-      // A2:C4: three equal columns, and 36 + 15 + 36 point rows.
+      // A2:C4: three equal columns, and 48 + 15 + 36 point rows.
       const columnWidth = Number(xml.match(/<col\b[^>]*\bwidth="([\d.]+)"/)?.[1] || 8.83203125);
       const frameWidth = Math.floor(((256 * columnWidth + Math.floor(128 / 7)) / 256) * 7) * 3;
-      const frameHeight = 87 * 96 / 72;
+      const frameHeight = 99 * 96 / 72;
       const scale = Math.min((frameWidth - 8) / width, (frameHeight - 8) / height);
       const emu = (px: number) => Math.round(px * 9525);
       const cx = emu(width * scale), cy = emu(height * scale);

@@ -33,6 +33,7 @@ import { simpleTrialOperations } from '@/lib/trialOperationsSimple';
 import { getClassOrder } from '@/lib/cwagsClassNames';
 import { buildLeagueResultsWorkbook } from '@/lib/leagueResultsWorkbook';
 import { isAbsentSelection, isActiveSelection, isScorableSelection } from '@/lib/selectionStatus';
+import { fetchAllPages, fetchInBatches } from '@/lib/supabasePagination';
 
 interface Trial {
   id: string;
@@ -174,21 +175,97 @@ export default function ClassSummaryPage() {
     return new Date(y, m - 1, d, 12, 0, 0); // force noon local time
   }
 
-  function getTrialScores(entries: any[]) {
-    return entries.flatMap((entry) =>
-      (entry.entry_selections || []).flatMap((selection: any) => {
-        const scores = Array.isArray(selection.scores)
-          ? selection.scores
-          : selection.scores
-            ? [selection.scores]
-            : [];
-        return scores.map((score: any) => ({
-          ...score,
-          entry_selection_id: score.entry_selection_id || selection.id,
-        }));
-      })
+  /**
+   * Loads the official-results data from its source tables rather than from a
+   * nested relationship response.  A nested Supabase response can be partial
+   * when a trial has enough entries, selections, or scores to cross a response
+   * boundary.  That used to make a generated workbook silently omit otherwise
+   * valid participants or result columns on some devices.
+   */
+  const loadCompleteExportData = async () => {
+    const entries = await fetchAllPages<any>((from, to) =>
+      supabase
+        .from('entries')
+        .select('*')
+        .eq('trial_id', trialId)
+        .order('created_at', { ascending: true })
+        .range(from, to)
     );
-  }
+
+    const entryIds = entries.map((entry) => entry.id).filter(Boolean);
+    if (entryIds.length === 0) {
+      return {
+        entries: [] as any[],
+        scores: [] as any[],
+        diagnostics: { entries: 0, selections: 0, scores: 0 },
+      };
+    }
+
+    const selections = await fetchInBatches<any>(entryIds, (ids, from, to) =>
+      supabase
+        .from('entry_selections')
+        .select('*')
+        .in('entry_id', ids)
+        .order('created_at', { ascending: true })
+        .range(from, to)
+    );
+
+    const knownEntryIds = new Set(entryIds);
+    const orphanSelections = selections.filter((selection) => !knownEntryIds.has(selection.entry_id));
+    if (orphanSelections.length > 0) {
+      throw new Error('Export data check failed: selections were returned for an unknown entry.');
+    }
+
+    const selectionIds = selections.map((selection) => selection.id).filter(Boolean);
+    const scores = selectionIds.length
+      ? await fetchInBatches<any>(selectionIds, (ids, from, to) =>
+          supabase
+            .from('scores')
+            .select('*')
+            .in('entry_selection_id', ids)
+            .order('scored_at', { ascending: true })
+            .range(from, to)
+        )
+      : [];
+
+    const knownSelectionIds = new Set(selectionIds);
+    const orphanScores = scores.filter((score) => !knownSelectionIds.has(score.entry_selection_id));
+    if (orphanScores.length > 0) {
+      throw new Error('Export data check failed: scores were returned for an unknown selection.');
+    }
+
+    const duplicateScoreSelectionIds = new Set<string>();
+    const seenScoreSelectionIds = new Set<string>();
+    scores.forEach((score) => {
+      if (seenScoreSelectionIds.has(score.entry_selection_id)) {
+        duplicateScoreSelectionIds.add(score.entry_selection_id);
+      }
+      seenScoreSelectionIds.add(score.entry_selection_id);
+    });
+    if (duplicateScoreSelectionIds.size > 0) {
+      throw new Error('Export data check failed: more than one score was found for a selection.');
+    }
+
+    const selectionsByEntryId = new Map<string, any[]>();
+    selections.forEach((selection) => {
+      const grouped = selectionsByEntryId.get(selection.entry_id) || [];
+      grouped.push(selection);
+      selectionsByEntryId.set(selection.entry_id, grouped);
+    });
+
+    return {
+      entries: entries.map((entry) => ({
+        ...entry,
+        entry_selections: selectionsByEntryId.get(entry.id) || [],
+      })),
+      scores,
+      diagnostics: {
+        entries: entries.length,
+        selections: selections.length,
+        scores: scores.length,
+      },
+    };
+  };
 
   const generateClassDisplayData = async (classId: string) => {
     if (!summaryData) return null;
@@ -199,46 +276,10 @@ export default function ClassSummaryPage() {
       if (!allRoundsResult.success) return null;
       const allTrialRounds = allRoundsResult.data || [];
 
-      // Get all entries with selections
-      const entriesResult = await simpleTrialOperations.getTrialEntriesWithSelections(trialId);
-      if (!entriesResult.success) return null;
-
-      // Get all scores
-      // Fetch ALL scores using pagination (handles unlimited rows)
-      let allScores: any[] = getTrialScores(entriesResult.data || []);
-      let from = 0;
-      const pageSize = 1000;
-      let hasMore = false;
-
-      console.log('📊 [DISPLAY] Loading scores with pagination...');
-
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from('scores')
-          .select('*')
-          .range(from, from + pageSize - 1);
-
-        if (error) {
-          console.error('Error loading scores:', error);
-          throw error;
-        }
-
-        if (!data || data.length === 0) {
-          hasMore = false;
-          break;
-        }
-
-        allScores = [...allScores, ...data];
-        console.log(
-          `  ✓ Batch ${Math.floor(from / pageSize) + 1}: loaded ${data.length} scores (total: ${allScores.length})`
-        );
-
-        // If we got fewer than pageSize, we've reached the end
-        hasMore = data.length === pageSize;
-        from += pageSize;
-      }
-
-      console.log('✅ DISPLAY FIX: Loaded total scores:', allScores.length);
+      const exportData = await loadCompleteExportData();
+      const entries = exportData.entries;
+      const allScores = exportData.scores;
+      console.log('Summary display data reconciled:', exportData.diagnostics);
 
       // Build the scores map
       const scoresMap = new Map();
@@ -292,7 +333,7 @@ export default function ClassSummaryPage() {
       };
 
       // Process entries and scores
-      (entriesResult.data || []).forEach((entry: any) => {
+      entries.forEach((entry: any) => {
         (entry.entry_selections || []).forEach((selection: any) => {
           if (selection.entry_type?.toLowerCase() === 'feo') return;
           if (!isActiveSelection(selection.entry_status)) return;
@@ -366,48 +407,10 @@ export default function ClassSummaryPage() {
       }
       const allTrialRounds = allRoundsResult.data || [];
 
-      // Get all entries with selections
-      const entriesResult = await simpleTrialOperations.getTrialEntriesWithSelections(trialId);
-
-      if (!entriesResult.success) {
-        throw new Error('Failed to load entries');
-      }
-      // Get all scores at once (removed 1000 default limit)
-      // Fetch ALL scores using pagination (handles unlimited rows)
-      let allScores: any[] = getTrialScores(entriesResult.data || []);
-      let from = 0;
-      const pageSize = 1000;
-      let hasMore = false;
-
-      console.log('📊 [EXCEL] Loading scores with pagination...');
-
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from('scores')
-          .select('*')
-          .range(from, from + pageSize - 1);
-
-        if (error) {
-          console.error('Error loading scores:', error);
-          throw error;
-        }
-
-        if (!data || data.length === 0) {
-          hasMore = false;
-          break;
-        }
-
-        allScores = [...allScores, ...data];
-        console.log(
-          `  ✓ Batch ${Math.floor(from / pageSize) + 1}: loaded ${data.length} scores (total: ${allScores.length})`
-        );
-
-        // If we got fewer than pageSize, we've reached the end
-        hasMore = data.length === pageSize;
-        from += pageSize;
-      }
-
-      console.log('✅ EXCEL FIX: Loaded total scores:', allScores.length);
+      const exportData = await loadCompleteExportData();
+      const entries = exportData.entries;
+      const allScores = exportData.scores;
+      console.log('Official results export data reconciled:', exportData.diagnostics);
 
       // Build the scores map
       const scoresMap = new Map();
@@ -484,7 +487,7 @@ export default function ClassSummaryPage() {
       });
 
       // Process actual entries and scores
-      (entriesResult.data || []).forEach((entry: any) => {
+      entries.forEach((entry: any) => {
         (entry.entry_selections || []).forEach((selection: any) => {
           if (selection.entry_type?.toLowerCase() === 'feo') {
             return;

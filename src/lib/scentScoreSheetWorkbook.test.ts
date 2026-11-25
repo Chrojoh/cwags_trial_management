@@ -4,7 +4,13 @@ import { readFileSync } from 'node:fs';
 import XLSX from 'xlsx-js-style';
 import { unzipSync, strFromU8 } from 'fflate';
 import { buildScentPages } from './scentScoreSheetLayout';
-import { createScentScoreSheetWorkbook } from './scentScoreSheetWorkbook';
+import { createScentScoreSheetWorkbook, getScentClassFontSize } from './scentScoreSheetWorkbook';
+
+test('uses the largest fitting class-label font for the fixed score-sheet header cell', () => {
+  assert.equal(getScentClassFontSize('Patrol 1'), 42);
+  assert.equal(getScentClassFontSize('Private Investigator'), 32);
+  assert.equal(getScentClassFontSize('A deliberately very long scent class title'), 24);
+});
 
 test('Excel output has blank first round, merged identity, duplicated scent boxes and fixed Letter sizing', () => {
   const rounds = [1,2,3].map((n) => ({id:`r${n}`,round_number:n,class_name:'Patrol 1',class_id:'c',class_type:'scent',judge_name:'Judge A',trial_day_id:'d'}));
@@ -25,6 +31,7 @@ test('Excel output has blank first round, merged identity, duplicated scent boxe
   const xml=strFromU8(unzipSync(bytes)['xl/worksheets/sheet1.xml']);
   assert.match(xml,/paperSize="1"/);assert.match(xml,/scale="50"/);
   assert.equal((xml.match(/<pageMargins /g)||[]).length,1);
+  assert.match(xml,/ht="48"/);
   assert.match(xml,/ht="50"/);
 });
 
@@ -43,7 +50,7 @@ test('public logo is embedded on every sheet, centered inside A2:C4 without stre
     const [, cx, cy] = drawing.match(/<xdr:ext cx="(\d+)" cy="(\d+)"/)!;
     const view = new DataView(logo.buffer);
     assert.ok(Math.abs(Number(cx) / Number(cy) - view.getUint32(16) / view.getUint32(20)) < 0.00001);
-    assert.equal(Number(cy), 108 * 9525);
+    assert.equal(Number(cy), 124 * 9525);
     assert.match(strFromU8(zip[`xl/drawings/_rels/drawing${n}.xml.rels`]), /\.\.\/media\/cwags-logo.png/);
   }
 });
