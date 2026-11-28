@@ -76,10 +76,15 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
         alignment: {
           horizontal: row === 0 ? (col >= 11 && col <= 14 ? 'right' : 'left') : row === 1 ? (col === 4 ? 'right' : 'left') : row === 3 ? (col === 4 ? 'right' : 'left') : 'center',
           vertical: row >= 5 && row < header - 1 ? 'top' : 'center',
-          // M4:T4 is a single merged Judge cell. Keep the judge's name to one
-          // line and let Excel reduce it only when it needs to fit.
-          wrapText: !(row === 0 || (row === 3 && (col === 4 || col === 12))),
-          shrinkToFit: row === 3 && col === 12,
+          // Keep merged heading values on one line. Excel reduces the text only
+          // when necessary, preventing long class or judge names from wrapping
+          // and being clipped at the top or bottom of the merged header area.
+          wrapText: !(
+            row === 0 ||
+            (row === 1 && col === 6) ||
+            (row === 3 && (col === 4 || col === 12))
+          ),
+          shrinkToFit: (row === 1 && col === 6) || (row === 3 && col === 12),
         },
         fill: { fgColor: { rgb: blue ? SCENT_BLUE : row === header ? 'D3D3D3' : 'FFFFFF' } },
         border: row >= 5 ? Object.fromEntries(['top','bottom','left','right'].map((side) => {
