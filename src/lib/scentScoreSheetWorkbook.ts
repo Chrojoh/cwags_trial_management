@@ -29,7 +29,7 @@ export function createScentScoreSheetWorkbook(pages: ScentPage[], date: string, 
     data[3][10] = 'JUDGE:'; data[3][12] = page.judge;
     // The Class cell uses its otherwise-blank row below too, giving the class
     // label a taller, more legible header without changing the score grid.
-    const merges = ['A1:K1','L1:O1','P1:T1','E2:F2','G2:L3','E4:F4','G4:J4','K4:L4','M4:T4'].map(XLSX.utils.decode_range);
+    const merges = ['A1:K1','L1:O1','P1:T1','E2:F3','G2:L3','E4:F4','G4:J4','K4:L4','M4:T4'].map(XLSX.utils.decode_range);
     page.rounds.forEach((round, index) => {
       const row = 5 + index * 2;
       for (let scent = 0; scent < 4; scent++) {

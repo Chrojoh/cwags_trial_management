@@ -26,6 +26,7 @@ test('Excel output has blank first round, merged identity, duplicated scent boxe
   assert.equal(sheet.S14.v,''); assert.equal(sheet.T14.v,'');
   assert.ok(!sheet['!merges']?.some((m) => m.s.r >= 11 && m.s.c <= 18 && m.e.c >= 19));
   assert.match(sheet.C12.v,/Handler\nDog/);
+  assert.ok(sheet['!merges']?.some((m) => XLSX.utils.encode_range(m)==='E2:F3'));
   assert.ok(sheet['!merges']?.some((m) => XLSX.utils.encode_range(m)==='G2:L3'));
   assert.ok(sheet['!merges']?.some((m) => XLSX.utils.encode_range(m)==='C12:F13'));
   assert.match(sheet.A6.v,/Round 1/); assert.match(sheet.A8.v,/Round 2/);
