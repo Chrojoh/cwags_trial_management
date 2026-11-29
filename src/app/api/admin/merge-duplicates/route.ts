@@ -3,8 +3,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthorizationError, getSupabaseAdmin, requireAdministrator } from '@/lib/server/authorization';
 
-const supabaseAdmin = getSupabaseAdmin();
-
 interface DuplicateEntry {
   handler_name: string;
   dog_call_name: string;
@@ -50,6 +48,10 @@ export async function POST(request: NextRequest) {
 }
 
 async function mergeDuplicateEntries(duplicates: DuplicateEntry[]) {
+  // Create the privileged client only when this authenticated mutation runs.
+  // Creating it at module evaluation causes `next build` to require runtime
+  // secrets while it is merely collecting route metadata.
+  const supabaseAdmin = getSupabaseAdmin();
   const stats = {
     totalGroups: 0,
     mergedEntries: 0,
