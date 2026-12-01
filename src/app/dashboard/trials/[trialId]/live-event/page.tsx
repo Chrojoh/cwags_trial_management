@@ -330,6 +330,8 @@ export default function LiveEventManagementPage() {
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [classCounts, setClassCounts] = useState<Record<string, number>>({});
   const [showAddEntryModal, setShowAddEntryModal] = useState(false);
+  const [isDayOfEntryMode, setIsDayOfEntryMode] = useState(false);
+  const [dayOfEntryRoundIds, setDayOfEntryRoundIds] = useState<string[]>([]);
   const [liveVerifyDialog, setLiveVerifyDialog] = useState<{
     handler_name: string;
     dog_call_name: string;
@@ -384,6 +386,24 @@ export default function LiveEventManagementPage() {
     entry_type: 'regular',
     jump_height: '',
   });
+
+  const dayOfEntryRoundOptions = selectedClass
+    ? trialClasses
+        .filter(
+          (round) =>
+            round.class_id === selectedClass.class_id &&
+            round.trial_day_id === selectedClass.trial_day_id
+        )
+        .sort((left, right) => Number(left.round_number || 0) - Number(right.round_number || 0))
+    : [];
+
+  const openDayOfEntryModal = () => {
+    if (!selectedClass) return;
+    setSelectedRound(Number(selectedClass.round_number || 1));
+    setDayOfEntryRoundIds([selectedClass.id]);
+    setIsDayOfEntryMode(true);
+    setShowAddEntryModal(true);
+  };
 
   const renderClassesByDay = () => {
     if (trialClasses.length === 0) {
@@ -2128,6 +2148,63 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
     }
   };
 
+  const addDayOfEntry = async () => {
+    if (
+      !selectedClass ||
+      !newEntryData.handler_name ||
+      !newEntryData.dog_call_name ||
+      !newEntryData.cwags_number ||
+      dayOfEntryRoundIds.length === 0
+    ) {
+      setError('A C-WAGS number, handler, dog, and at least one round are required.');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError(null);
+      const response = await fetch(`/api/trials/${trialId}/day-of-entry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roundIds: dayOfEntryRoundIds,
+          cwagsNumber: formatCwagsNumber(newEntryData.cwags_number),
+          handlerName: newEntryData.handler_name,
+          dogName: newEntryData.dog_call_name,
+          entryType: newEntryData.entry_type,
+          jumpHeight: newEntryData.jump_height || null,
+          gamesSubclass: selectedGamesSubclass,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || 'Day-of entry could not be saved.');
+      }
+
+      const addedRounds = Array.isArray(payload.result?.rounds) ? payload.result.rounds : [];
+      await loadClassEntries();
+      await loadAllClassCounts();
+      setNewEntryData({
+        handler_name: '', dog_call_name: '', cwags_number: '', entry_type: 'regular', jump_height: '',
+      });
+      setSelectedGamesSubclass(null);
+      setDayOfEntryRoundIds([]);
+      setIsDayOfEntryMode(false);
+      setShowAddEntryModal(false);
+      window.dispatchEvent(new CustomEvent('dayOfEntryAdded'));
+      alert(
+        `${newEntryData.dog_call_name} added to ${addedRounds
+          .map((round: { roundNumber?: number }) => `Round ${round.roundNumber}`)
+          .join(', ')}.`
+      );
+    } catch (error) {
+      console.error('Day-of entry failed:', error);
+      setError(error instanceof Error ? error.message : 'Day-of entry could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const addNewEntry = async () => {
     if (
       !selectedClass ||
@@ -3385,10 +3462,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
             selectedClass={selectedClass}
             trial={trial}
             availableRounds={trialClasses}
-            onAddDayOfEntry={(roundNumber) => {
-              setSelectedRound(roundNumber);
-              setShowAddEntryModal(true);
-            }}
+            onAddDayOfEntry={openDayOfEntryModal}
           />
         )}
       </MainLayout>
@@ -4124,10 +4198,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 selectedClass={selectedClass}
                 trial={trial}
                 availableRounds={trialClasses}
-                onAddDayOfEntry={(roundNumber) => {
-                  setSelectedRound(roundNumber);
-                  setShowAddEntryModal(true);
-                }}
+                onAddDayOfEntry={openDayOfEntryModal}
               />
             </TabsContent>
           </Tabs>
@@ -4202,7 +4273,8 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-lg font-semibold">
-                  Add New Entry to {selectedClass?.class_name}
+                  {isDayOfEntryMode ? 'Add Day-of Entry' : 'Add New Entry'} to{' '}
+                  {selectedClass?.class_name}
                 </h3>
                 {selectedClass?.class_type === 'games' && selectedClass?.games_subclass && (
                   <p className="text-sm text-purple-600 mt-1">
@@ -4210,7 +4282,15 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   </p>
                 )}
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setShowAddEntryModal(false)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowAddEntryModal(false);
+                  setIsDayOfEntryMode(false);
+                  setDayOfEntryRoundIds([]);
+                }}
+              >
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -4240,7 +4320,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   Enter C-WAGS number to auto-fill handler and dog name
                 </p>
               </div>
-              {/* Round selection */}
+              {!isDayOfEntryMode ? (
               <div>
                 <Label htmlFor="round_selection">Select Round *</Label>
                 <select
@@ -4277,6 +4357,34 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   Choose which round to add this entry to
                 </p>
               </div>
+              ) : (
+                <div>
+                  <Label>Rounds for this class today *</Label>
+                  <p className="mt-1 text-xs text-gray-500">
+                    The current round is selected. Check every round completed by this dog today.
+                    Day-of entries are added directly to the running order; capacity is not checked.
+                  </p>
+                  <div className="mt-2 space-y-2 rounded-md border border-gray-300 bg-white p-3">
+                    {dayOfEntryRoundOptions.map((round) => (
+                      <label key={round.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={dayOfEntryRoundIds.includes(round.id)}
+                          onChange={(event) =>
+                            setDayOfEntryRoundIds((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, round.id])]
+                                : current.filter((id) => id !== round.id)
+                            )
+                          }
+                        />
+                        Round {round.round_number || 1}
+                        {round.judge_name ? ` — ${round.judge_name}` : ''}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <Label htmlFor="handler_name">Handler Name *</Label>
                 <Input
@@ -4386,18 +4494,21 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   });
                   setSelectedRound(1);
                   setSelectedGamesSubclass(null);
+                  setIsDayOfEntryMode(false);
+                  setDayOfEntryRoundIds([]);
                 }}
                 disabled={saving}
               >
                 Cancel
               </Button>
               <Button
-                onClick={addNewEntry}
+                onClick={isDayOfEntryMode ? addDayOfEntry : addNewEntry}
                 disabled={
                   saving ||
                   !newEntryData.handler_name ||
                   !newEntryData.dog_call_name ||
                   !newEntryData.cwags_number ||
+                  (isDayOfEntryMode && dayOfEntryRoundIds.length === 0) ||
                   (selectedClass?.class_type?.toLowerCase() === 'games' &&
                     !selectedGamesSubclass) ||
                   (['rally', 'obedience', 'games'].includes(
@@ -4411,7 +4522,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 ) : (
                   <Users className="h-4 w-4 mr-2" />
                 )}
-                Add Entry
+                {isDayOfEntryMode ? 'Add Day-of Entry' : 'Add Entry'}
               </Button>
             </div>
           </div>

@@ -22,7 +22,7 @@ interface ScoreEntryPageProps {
   selectedClass: any;
   trial: any;
   availableRounds?: any[];
-  onAddDayOfEntry?: (roundNumber: number) => void;
+  onAddDayOfEntry?: () => void;
 }
 
 interface EntryScore {
@@ -1106,11 +1106,11 @@ export default function DigitalScoreEntry({
               Save writes every completed row to its displayed round. Blank rows are left unchanged.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
-              {entryMode === 'score_sheet' && onAddDayOfEntry && (
+              {onAddDayOfEntry && (
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => onAddDayOfEntry(Number(pairedRounds[0]?.round_number || 1))}
+                  onClick={onAddDayOfEntry}
                 >
                   <UserPlus className="mr-2 h-4 w-4" />
                   Add Day-of Entry
