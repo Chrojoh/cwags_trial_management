@@ -265,7 +265,7 @@ const populateClassSheet = (
     Array.from(round.results.values()).some((result) => result !== '-')
   );
   const participants = [...classData.participants].sort((a, b) =>
-    a.cwagsNumber.localeCompare(b.cwagsNumber, undefined, { numeric: true })
+    b.cwagsNumber.localeCompare(a.cwagsNumber, undefined, { numeric: true })
   );
 
   setCell(
