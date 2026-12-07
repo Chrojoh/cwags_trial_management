@@ -156,11 +156,18 @@ export async function loadTrialFinancialReadModel(
       (selection) => String(selection.entry_status || '').toLowerCase() === 'waitlisted'
     ).length;
     const calculatedOwed = calculateSelectionFees(entrySelections);
+    // `amount_owed` is the authoritative saved amount after a pricing deal or
+    // seminar package has been applied.  Keep the raw selection calculation as
+    // a legacy fallback only when the stored field is genuinely absent.
+    const effectiveOwed =
+      entry.amount_owed === null || entry.amount_owed === undefined
+        ? calculatedOwed
+        : Number(entry.amount_owed);
     const awaitingAcceptance = entry.entry_status === 'submitted';
     if (awaitingAcceptance) {
       group.quoted_regular_runs += regularRuns;
       group.quoted_feo_runs += feoRuns;
-      if (!entry.fees_waived) group.quoted_fee += calculateSelectionFees(entrySelections);
+      if (!entry.fees_waived) group.quoted_fee += effectiveOwed;
     } else if (entry.fees_waived) {
       group.waived_regular_runs += regularRuns;
       group.waived_feo_runs += feoRuns;
@@ -179,16 +186,14 @@ export async function loadTrialFinancialReadModel(
       regular_runs: regularRuns,
       feo_runs: feoRuns,
       waitlisted_runs: waitlistedRuns,
-      amount_owed: entry.fees_waived ? 0 : Number(entry.amount_owed || calculatedOwed),
-      quoted_fee: awaitingAcceptance && !entry.fees_waived ? calculatedOwed : 0,
+      amount_owed: entry.fees_waived ? 0 : effectiveOwed,
+      quoted_fee: awaitingAcceptance && !entry.fees_waived ? effectiveOwed : 0,
       fees_waived: Boolean(entry.fees_waived),
       waiver_reason: entry.waiver_reason,
       is_judge_volunteer: Boolean(entry.is_judge_volunteer),
     });
     group.entry_ids.push(entry.id);
 
-    const storedOwed = Number(entry.amount_owed || 0);
-    const effectiveOwed = storedOwed > 0 ? storedOwed : calculatedOwed;
     if (!awaitingAcceptance) {
       if (entry.fees_waived) group.waived_amount += calculatedOwed;
       else group.amount_owed += effectiveOwed;

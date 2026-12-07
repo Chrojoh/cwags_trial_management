@@ -5,10 +5,12 @@ export type TrialWorkflowKey =
   | 'collaborators'
   | 'application'
   | 'premium'
+  | 'seminar'
   | 'copy-entry-link'
   | 'entries'
   | 'time-calculator'
   | 'financials'
+  | 'pricing-deals'
   | 'close-to-titles'
   | 'obedience-plans'
   | 'live-event'
@@ -22,6 +24,8 @@ export interface TrialWorkflowItem {
   label: string;
   cardLabel?: string;
   permission: TrialPermission;
+  /** Temporary feature gate for administrator-only testing. */
+  administratorOnly?: boolean;
   route?: string;
   action?: 'copy-entry-link';
 }
@@ -49,6 +53,13 @@ export const TRIAL_WORKFLOW: readonly TrialWorkflowItem[] = [
     route: '/premium',
   },
   {
+    key: 'seminar',
+    label: 'Seminar & Package Pricing',
+    permission: 'edit_trial',
+    administratorOnly: true,
+    route: '/seminar',
+  },
+  {
     key: 'copy-entry-link',
     label: 'Copy Entry Link',
     permission: 'manage_entries',
@@ -67,6 +78,13 @@ export const TRIAL_WORKFLOW: readonly TrialWorkflowItem[] = [
     label: 'Financial Summary',
     permission: 'manage_financials',
     route: '/financials',
+  },
+  {
+    key: 'pricing-deals',
+    label: 'Pricing Deals',
+    permission: 'manage_financials',
+    administratorOnly: true,
+    route: '/pricing-deals',
   },
   {
     key: 'close-to-titles',

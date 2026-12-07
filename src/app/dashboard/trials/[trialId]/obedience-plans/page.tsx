@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useParams } from 'next/navigation';
-import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle, Eye, GripVertical, Info, LockKeyhole, Plus, Save, Trash2 } from 'lucide-react';
+import { useParams, useRouter } from 'next/navigation';
+import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle, Copy, Eye, GripVertical, Info, Link2, LockKeyhole, Plus, Save, Trash2 } from 'lucide-react';
 import MainLayout from '@/components/layout/mainLayout';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
@@ -26,6 +27,14 @@ interface RoundModel {
   round_number: number;
   judge_name: string;
   trial_classes: { class_name: string; trial_days?: { day_number?: number; trial_date?: string } };
+}
+
+interface JudgePlanLink {
+  id: string;
+  judge_name: string;
+  status: 'active' | 'revoked' | 'expired';
+  expires_at: string;
+  last_accessed_at?: string | null;
 }
 
 const formatTrialDay = (round: RoundModel) => {
@@ -71,8 +80,10 @@ const renumberBlocks = (blocks: ObedienceClassPlan['items'][]) => {
 
 export default function ObediencePlansPage() {
   const { trialId } = useParams<{ trialId: string }>();
+  const router = useRouter();
   const [rounds, setRounds] = useState<RoundModel[]>([]);
   const [savedPlans, setSavedPlans] = useState<Record<string, { plan: ObedienceClassPlan }>>({});
+  const [savedStatuses, setSavedStatuses] = useState<Record<string, string[]>>({});
   const [selectedRoundId, setSelectedRoundId] = useState('');
   const [plan, setPlan] = useState<ObedienceClassPlan | null>(null);
   const [loading, setLoading] = useState(true);
@@ -83,6 +94,11 @@ export default function ObediencePlansPage() {
   const [dirty, setDirty] = useState(false);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [judgeLinks, setJudgeLinks] = useState<JudgePlanLink[]>([]);
+  const [linkJudges, setLinkJudges] = useState<string[]>([]);
+  const [selectedLinkJudge, setSelectedLinkJudge] = useState('');
+  const [createdJudgeLink, setCreatedJudgeLink] = useState('');
+  const [linkSetupRequired, setLinkSetupRequired] = useState(false);
 
   const authHeaders = async () => {
     const { data } = await getSupabaseBrowser().auth.getSession();
@@ -98,12 +114,38 @@ export default function ObediencePlansPage() {
       if (!response.ok) throw new Error(body.error || 'Unable to load Obedience plans.');
       setRounds(body.rounds || []);
       setSavedPlans(body.plans || {});
+      setSavedStatuses(body.savedStatuses || {});
       setSetupRequired(!!body.setupRequired);
       if (body.rounds?.length) setSelectedRoundId((current) => current || body.rounds[0].id);
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load Obedience plans.'); }
     finally { setLoading(false); }
   };
-  useEffect(() => { void load(); }, [trialId]);
+  const loadJudgeLinks = async () => {
+    try {
+      const response = await fetch(`/api/trials/${trialId}/judge-plan-links`, { headers: await authHeaders(), cache: 'no-store' });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to load judge planning links.');
+      setJudgeLinks(body.links || []);
+      setLinkJudges(body.judges || []);
+      setLinkSetupRequired(!!body.setupRequired);
+      setSelectedLinkJudge((current) => current || body.judges?.[0] || '');
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to load judge planning links.'); }
+  };
+  useEffect(() => { void load(); void loadJudgeLinks(); }, [trialId]);
+  useEffect(() => {
+    const refreshAfterJudgeWork = () => {
+      if (document.visibilityState === 'visible') {
+        void load();
+        void loadJudgeLinks();
+      }
+    };
+    window.addEventListener('focus', refreshAfterJudgeWork);
+    document.addEventListener('visibilitychange', refreshAfterJudgeWork);
+    return () => {
+      window.removeEventListener('focus', refreshAfterJudgeWork);
+      document.removeEventListener('visibilitychange', refreshAfterJudgeWork);
+    };
+  }, [trialId]);
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       if (!dirty) return;
@@ -125,6 +167,10 @@ export default function ObediencePlansPage() {
 
   const rules = plan ? OBEDIENCE_RULES[plan.level] : null;
   const issues = plan ? validateObediencePlan(plan) : [];
+  const completedStatuses = savedStatuses[selectedRoundId] || [];
+  const hasSavedDraft = completedStatuses.includes('draft');
+  const hasSubmittedPlan = completedStatuses.includes('submitted');
+  const allRoundsFinalized = rounds.length > 0 && rounds.every((round) => savedPlans[round.id]?.plan?.status === 'finalized');
   const isLocked = (index: number) => {
     if (!plan || !rules) return true;
     const definition = rules.exercises.find((exercise) => exercise.id === plan.items[index]?.exerciseId);
@@ -217,6 +263,37 @@ export default function ObediencePlansPage() {
     finally { setSaving(false); }
   };
 
+  const createJudgeLink = async () => {
+    if (!selectedLinkJudge) return;
+    try {
+      setSaving(true); setError(''); setMessage('');
+      const response = await fetch(`/api/trials/${trialId}/judge-plan-links`, {
+        method: 'POST', headers: await authHeaders(), body: JSON.stringify({ judgeName: selectedLinkJudge, expiresInDays: 30 }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to create judge planning link.');
+      const url = `${window.location.origin}/judge-plans/${body.token}`;
+      setCreatedJudgeLink(url);
+      await loadJudgeLinks();
+      setMessage(`A private planning link was created for ${selectedLinkJudge}. Copy it before leaving this page; only its secure hash is stored.`);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to create judge planning link.'); }
+    finally { setSaving(false); }
+  };
+
+  const revokeJudgeLink = async (linkId: string) => {
+    try {
+      setSaving(true); setError('');
+      const response = await fetch(`/api/trials/${trialId}/judge-plan-links`, {
+        method: 'PATCH', headers: await authHeaders(), body: JSON.stringify({ linkId, action: 'revoke' }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Unable to revoke the link.');
+      await loadJudgeLinks();
+      setMessage('Judge planning link revoked. It can no longer be used.');
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Unable to revoke the link.'); }
+    finally { setSaving(false); }
+  };
+
   const preview = async () => {
     if (!plan || !selectedRound) return;
     setSaving(true); setError(''); setMessage('');
@@ -260,15 +337,24 @@ export default function ObediencePlansPage() {
         {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {message && <Alert><CheckCircle className="h-4 w-4" /><AlertDescription>{message}</AlertDescription></Alert>}
         {setupRequired && <Alert><AlertDescription>Install <strong>20261016_obedience_class_plans.sql</strong> before saving. You may review and arrange a draft now.</AlertDescription></Alert>}
+        {allRoundsFinalized && <Alert className="border-green-400 bg-green-50 text-green-950"><CheckCircle className="h-5 w-5 text-green-700" /><AlertDescription><p className="font-semibold">All Obedience class plans are finalized for printing.</p><p className="mt-1 text-sm">The official Obedience score sheets can now be printed from Running Order &amp; Score Entry.</p><Button className="mt-3 bg-green-700 hover:bg-green-800" onClick={() => router.push(`/dashboard/trials/${trialId}/live-event`)}>Open Running Order &amp; Score Entry</Button></AlertDescription></Alert>}
         {loading ? <p>Loading Obedience rounds…</p> : rounds.length === 0 ? <Alert><AlertDescription>This trial has no Obedience rounds.</AlertDescription></Alert> : (
           <>
+            <Card><CardHeader><CardTitle className="flex items-center gap-2"><Link2 className="h-5 w-5" />Optional Judge Planning Links</CardTitle></CardHeader><CardContent className="space-y-3">
+              <p className="text-sm text-gray-600">Create one private link per judge. It shows only that judge&apos;s assigned Obedience rounds; they can save drafts and submit their proposed order for your final approval.</p>
+              {linkSetupRequired ? <Alert><AlertDescription>Install <strong>20261205_judge_obedience_plan_links.sql</strong> before creating judge planning links.</AlertDescription></Alert> : <>
+                <div className="flex flex-wrap gap-2"><Select value={selectedLinkJudge} onValueChange={setSelectedLinkJudge}><SelectTrigger className="w-72 bg-white"><SelectValue placeholder="Choose an assigned judge" /></SelectTrigger><SelectContent className="bg-white">{linkJudges.map((judge) => <SelectItem key={judge} value={judge}>{judge}</SelectItem>)}</SelectContent></Select><Button disabled={saving || !selectedLinkJudge} onClick={() => void createJudgeLink()}><Link2 className="mr-2 h-4 w-4" />Create / Replace Link</Button></div>
+                {createdJudgeLink && <div className="rounded border border-green-300 bg-green-50 p-3"><Label className="text-xs">New private judge link</Label><div className="mt-1 flex gap-2"><Input className="bg-white text-xs" readOnly value={createdJudgeLink} /><Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(createdJudgeLink)}><Copy className="mr-2 h-4 w-4" />Copy</Button></div><p className="mt-2 text-xs text-green-900">Send this only to the intended judge. Replacing or revoking it disables the old link.</p></div>}
+                {judgeLinks.length > 0 && <div className="space-y-2">{judgeLinks.map((link) => <div key={link.id} className="flex flex-wrap items-center gap-2 rounded border bg-white p-3"><div className="min-w-48 flex-1"><strong>{link.judge_name}</strong><p className="text-xs text-gray-600">{link.status === 'active' ? `Active until ${new Date(link.expires_at).toLocaleString()}` : link.status}{link.last_accessed_at ? ` · last opened ${new Date(link.last_accessed_at).toLocaleString()}` : ''}</p></div><Badge className={link.status === 'active' ? 'bg-green-700' : 'bg-slate-600'}>{link.status}</Badge>{link.status === 'active' && <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void revokeJudgeLink(link.id)}>Revoke</Button>}</div>)}</div>}
+              </>}
+            </CardContent></Card>
             <Card><CardHeader><CardTitle>Select the class and round</CardTitle></CardHeader><CardContent>
               <Label>Obedience round</Label>
               <Select value={selectedRoundId} onValueChange={setSelectedRoundId}><SelectTrigger className="mt-2 bg-white"><SelectValue /></SelectTrigger><SelectContent className="bg-white">
                 {rounds.map((round) => <SelectItem key={round.id} value={round.id}>{formatTrialDay(round)} · {round.trial_classes.class_name} · Round {round.round_number} · {round.judge_name || 'Judge TBA'}</SelectItem>)}
               </SelectContent></Select>
             </CardContent></Card>
-            {plan && rules && <Card><CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Obedience {plan.level} <Badge>{rules.maximumPoints} points · {rules.qualifyingPoints} to qualify</Badge><Badge variant="outline">Revision {plan.revision}</Badge><Badge className={plan.status === 'finalized' ? 'bg-green-700' : plan.status === 'submitted' ? 'bg-blue-700' : 'bg-amber-600'}>{plan.status === 'finalized' ? 'Finalized' : plan.status === 'submitted' ? 'Submitted' : 'Draft'}</Badge>{dirty && <Badge variant="destructive">Unsaved changes</Badge>}</CardTitle></CardHeader><CardContent className="space-y-4">
+            {plan && rules && <Card className={plan.status === 'finalized' ? 'border-green-400 bg-green-50/70' : ''}><CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Obedience {plan.level} <Badge>{rules.maximumPoints} points · {rules.qualifyingPoints} to qualify</Badge><Badge variant="outline">Revision {plan.revision}</Badge><Badge className={plan.status === 'finalized' ? 'bg-green-700' : plan.status === 'submitted' ? 'bg-blue-700' : 'bg-amber-600'}>{plan.status === 'finalized' ? 'Finalized' : plan.status === 'submitted' ? 'Submitted' : 'Draft'}</Badge>{dirty && <Badge variant="destructive">Unsaved changes</Badge>}</CardTitle>{plan.status === 'finalized' && <p className="mt-2 text-sm font-medium text-green-800">This round is locked for printing. Reopen it only if the judge needs to revise the plan.</p>}</CardHeader><CardContent className="space-y-4">
               <p className="text-sm text-gray-600">Drag rows into the judge&apos;s order, or use the arrow buttons. Moving a row changes performance order only; official points and exercise identity cannot be edited.</p>
               {rules.exercises.some((exercise) => exercise.allowsPerformanceSegments) && <Alert className="border-blue-300 bg-blue-50 text-blue-950"><Info className="h-4 w-4" /><AlertDescription>
                 <strong>One Heeling exercise, one score:</strong> {rules.exercises.find((exercise) => exercise.allowsPerformanceSegments)?.maximumPerformanceSegments === 2 ? 'At this level, the judge may keep Heeling together or divide it between two course locations.' : 'At this level, the judge may divide Heeling among multiple course locations.'} Added sections do <strong>not</strong> create another exercise or add points. Every section shares the one official {rules.exercises.find((exercise) => exercise.allowsPerformanceSegments)?.maximumPoints}-point maximum; the judge combines deductions from all sections and records one final Heeling score with one 50% qualification check.
@@ -338,14 +424,14 @@ export default function ObediencePlansPage() {
                   {linkedFollower && <Badge variant="outline" className="border-blue-400 bg-white text-blue-800">Moves with Call to Heel</Badge>}
                   {definition?.allowsPerformanceSegments && !continuation && (!definition.maximumPerformanceSegments || plan.items.filter((candidate) => candidate.exerciseId === item.exerciseId).length < definition.maximumPerformanceSegments) && <Button variant="outline" size="sm" onClick={() => addHeelingSection(item.exerciseId)}><Plus className="mr-1 h-4 w-4" />{definition.maximumPerformanceSegments === 2 ? 'Split Heeling into Two Sections' : 'Add Heeling Section'}</Button>}
                   {continuation && <Button variant="outline" size="sm" onClick={() => removeHeelingSection(index)} aria-label={`Remove ${definition?.name} section ${segment}`}><Trash2 className="h-4 w-4" /></Button>}
-                  <Button variant="outline" size="sm" disabled={locked || linkedFollower || index === 0 || isLocked(index - 1)} onClick={() => move(index, -1)} aria-label={`Move ${definition?.name} up`}><ArrowUp className="h-4 w-4" /></Button>
-                  <Button variant="outline" size="sm" disabled={locked || linkedFollower || index === plan.items.length - 1 || isLocked(index + 1)} onClick={() => move(index, 1)} aria-label={`Move ${definition?.name} down`}><ArrowDown className="h-4 w-4" /></Button>
+                  {!locked && <><Button variant="outline" size="sm" disabled={linkedFollower || index === 0 || isLocked(index - 1)} onClick={() => move(index, -1)} aria-label={`Move ${definition?.name} up`}><ArrowUp className="h-4 w-4" /></Button>
+                  <Button variant="outline" size="sm" disabled={linkedFollower || index === plan.items.length - 1 || isLocked(index + 1)} onClick={() => move(index, 1)} aria-label={`Move ${definition?.name} down`}><ArrowDown className="h-4 w-4" /></Button></>}
                 </div>;
               })}</div>
               {issues.length > 0 && <Alert variant="destructive"><AlertDescription><strong>Resolve before finalizing:</strong><ul className="mt-2 list-disc pl-5">{issues.map((issue, index) => <li key={`${issue.code}-${index}`}>{issue.message}</li>)}</ul></AlertDescription></Alert>}
               <div className="rounded-lg bg-slate-50 p-3 text-sm"><strong>Judge setup notes</strong><ul className="mt-1 list-disc pl-5">{rules.notes.map((note) => <li key={note}>{note}</li>)}</ul></div>
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>General non-qualifying conditions</strong><p className="mt-1 text-xs">These apply across the score sheet in addition to each exercise&apos;s specific deductions.</p><ul className="mt-2 grid list-disc gap-x-6 pl-5 sm:grid-cols-2">{OBEDIENCE_GENERAL_NON_QUALIFYING.map((note) => <li key={note}>{note}</li>)}</ul></div>
-              <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={saving || issues.length > 0} onClick={() => void preview()}><Eye className="mr-2 h-4 w-4" />Preview Score Sheet</Button><Button variant="outline" disabled={saving || setupRequired} onClick={() => void save('draft')}><Save className="mr-2 h-4 w-4" />Save Draft</Button><Button variant="outline" disabled={saving || setupRequired} onClick={() => void save('submitted')}>Mark Submitted</Button><Button disabled={saving || setupRequired || issues.length > 0} onClick={() => void save('finalized')}><CheckCircle className="mr-2 h-4 w-4" />Finalize for Printing</Button></div>
+              <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={saving || issues.length > 0} onClick={() => void preview()}><Eye className="mr-2 h-4 w-4" />Preview Score Sheet</Button>{plan.status === 'finalized' ? <Button variant="outline" disabled={saving || setupRequired} onClick={() => void save('draft')}><Save className="mr-2 h-4 w-4" />Reopen for Judge</Button> : <Button variant={hasSavedDraft ? 'default' : 'outline'} className={hasSavedDraft ? 'bg-blue-900 text-white hover:bg-blue-900 hover:text-white disabled:opacity-100' : ''} disabled={saving || setupRequired} onClick={() => void save('draft')}><Save className="mr-2 h-4 w-4" />Save Draft</Button>}<Button variant={hasSubmittedPlan ? 'default' : 'outline'} className={hasSubmittedPlan ? 'bg-blue-900 text-white hover:bg-blue-900 hover:text-white disabled:opacity-100' : ''} disabled={plan.status === 'submitted' || saving || setupRequired} onClick={() => void save('submitted')}>Mark Submitted</Button><Button variant={plan.status === 'finalized' ? 'default' : 'outline'} className={plan.status === 'finalized' ? 'bg-blue-900 text-white hover:bg-blue-900 hover:text-white disabled:opacity-100' : ''} disabled={plan.status === 'finalized' || saving || setupRequired || issues.length > 0} onClick={() => void save('finalized')}><CheckCircle className="mr-2 h-4 w-4" />Finalize for Printing</Button></div>
             </CardContent></Card>}
           </>
         )}

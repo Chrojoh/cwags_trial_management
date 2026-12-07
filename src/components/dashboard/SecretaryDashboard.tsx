@@ -415,21 +415,29 @@ export default function SecretaryDashboard({ userTrials, userId }: SecretaryDash
         .order('day_number');
 
       if (trialDays && trialDays.length > 0) {
-        for (const day of trialDays) {
-          // Get daily allotment (default 250 minutes if not set)
-          const { data: allotment } = await supabase
-            .from('trial_daily_allotments')
-            .select('allotted_minutes')
-            .eq('trial_day_id', day.id)
-            .single();
+        const { data: timeConfigs } = await supabase
+          .from('trial_time_configurations')
+          .select('class_name, discipline, minutes_per_run')
+          .eq('trial_id', trialId)
+          .eq('is_active', true);
 
-          const allottedMinutes = allotment?.allotted_minutes || 250;
+        const timeLookup: Record<string, number> = {};
+        (timeConfigs || []).forEach((config: any) => {
+          timeLookup[config.class_name] = config.minutes_per_run;
+        });
 
-          // Get all classes for this day with entry counts
-          const { data: dayClasses } = await supabase
-            .from('trial_classes')
-            .select(
-              `
+        const dayCapacityData = await Promise.all(
+          trialDays.map(async (day) => {
+            const [allotmentResult, classesResult] = await Promise.all([
+              supabase
+                .from('trial_daily_allotments')
+                .select('allotted_minutes')
+                .eq('trial_day_id', day.id)
+                .maybeSingle(),
+              supabase
+                .from('trial_classes')
+                .select(
+                  `
               id,
               class_name,
               class_type,
@@ -438,21 +446,18 @@ export default function SecretaryDashboard({ userTrials, userId }: SecretaryDash
                 entry_selections(id, entry_status)
               )
             `
-            )
-            .eq('trial_day_id', day.id);
+                )
+                .eq('trial_day_id', day.id),
+            ]);
+            return {
+              day,
+              allottedMinutes: allotmentResult.data?.allotted_minutes || 250,
+              dayClasses: classesResult.data || [],
+            };
+          })
+        );
 
-          // Get time configurations for this trial
-          const { data: timeConfigs } = await supabase
-            .from('trial_time_configurations')
-            .select('class_name, discipline, minutes_per_run')
-            .eq('trial_id', trialId)
-            .eq('is_active', true);
-
-          // Build time lookup
-          const timeLookup: Record<string, number> = {};
-          (timeConfigs || []).forEach((config: any) => {
-            timeLookup[config.class_name] = config.minutes_per_run;
-          });
+        for (const { day, allottedMinutes, dayClasses } of dayCapacityData) {
 
           // Calculate scheduled time
           let scheduledMinutes = 0;

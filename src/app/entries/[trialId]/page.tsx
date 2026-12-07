@@ -72,6 +72,41 @@ interface Trial {
   entry_timezone?: string | null;
 }
 
+interface SeminarOffer {
+  title: string;
+  description?: string | null;
+  required_regular_runs: number;
+  trial_discount: number;
+  is_open: boolean;
+  handler_fee?: number | null;
+  audit_fee?: number | null;
+  handler_spots_remaining?: number | null;
+  audit_spots_remaining?: number | null;
+}
+
+interface PublicPricingDeal {
+  id: string;
+  name: string;
+  applies_to: "handler" | "dog";
+  reward_type: "amount" | "percent";
+  reward_value: number;
+  qualification_type: "regular_runs" | "class_runs" | "day_runs" | "trial_runs" | "league_runs" | "early_entry" | "seminar";
+  required_count?: number | null;
+  class_ids?: string[] | null;
+  day_numbers?: number[] | null;
+  deadline_at?: string | null;
+  count_feo: boolean;
+  allow_stacking: boolean;
+  priority: number;
+}
+
+interface ConfirmedPricing {
+  variableDiscount: number;
+  seminarFee: number;
+  seminarDiscount: number;
+  appliedDeals: Array<{ id?: string; name?: string; discount?: number }>;
+}
+
 interface TrialRound {
   id: string;
   round_number: number;
@@ -114,6 +149,8 @@ interface EntryFormData {
   jump_height_selections: Record<string, string>;
   close_to_titles: string; // ← ADD THIS
   volunteer_preferences: Record<string, VolunteerDayPreferences>; // ← ADD THIS
+  seminar_requested: boolean;
+  seminar_seat_type: 'handler' | 'audit';
 }
 
 // ← ADD THIS NEW INTERFACE
@@ -199,6 +236,8 @@ export default function PublicEntryForm() {
   const [selectedDayTab, setSelectedDayTab] = useState<string>("1");
   const [trial, setTrial] = useState<Trial | null>(null);
   const [trialRounds, setTrialRounds] = useState<TrialRound[]>([]);
+  const [seminar, setSeminar] = useState<SeminarOffer | null>(null);
+  const [pricingDeals, setPricingDeals] = useState<PublicPricingDeal[]>([]);
   const [dayAcceptingStatus, setDayAcceptingStatus] = useState<
     Record<number, boolean>
   >({}); // ✅ ADD THIS LINE
@@ -235,6 +274,8 @@ export default function PublicEntryForm() {
     jump_height_selections: {},
     close_to_titles: "", // ← ADD THIS
     volunteer_preferences: {}, // ← ADD THIS
+    seminar_requested: false,
+    seminar_seat_type: 'handler',
   });
 
   const [registryLoading, setRegistryLoading] = useState(false);
@@ -261,6 +302,10 @@ export default function PublicEntryForm() {
     useState<EntryFormData | null>(null);
   const [registryVerification, setRegistryVerification] =
     useState<RegistryLookupVerification | null>(null);
+  // The entry API is the pricing authority: it can apply handler-level deals
+  // across multiple dogs, which cannot be reconstructed from this form alone.
+  const [confirmedTotalFee, setConfirmedTotalFee] = useState<number | null>(null);
+  const [confirmedPricing, setConfirmedPricing] = useState<ConfirmedPricing | null>(null);
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -299,6 +344,8 @@ export default function PublicEntryForm() {
       if (!response.ok) throw new Error(result.error || "Failed to load trial information");
 
       setTrial(result.trial);
+      setSeminar(result.seminar || null);
+      setPricingDeals(result.pricing_deals || []);
       setStaffEditAuthorized(result.staff_edit_authorized === true);
       const rounds = result.rounds || [];
       setTrialRounds(rounds);
@@ -512,6 +559,8 @@ export default function PublicEntryForm() {
           division_selections: divisionMap,
           waiver_accepted: true,
           jump_height_selections: jumpHeightMap,
+          seminar_requested: false,
+          seminar_seat_type: 'handler',
           close_to_titles: existingEntry.close_to_titles || "",
           volunteer_preferences: existingEntry.volunteer_preferences || {},
         };
@@ -645,6 +694,8 @@ export default function PublicEntryForm() {
       selected_rounds: selectedRounds, feo_selections: feoRounds, division_selections: divisions,
       waiver_accepted: true, jump_height_selections: jumpHeights, close_to_titles: entry.close_to_titles || "",
       volunteer_preferences: entry.volunteer_preferences || {},
+      seminar_requested: false,
+      seminar_seat_type: 'handler',
     };
     setOriginalFormData(loaded);
     setFormData(loaded);
@@ -1240,6 +1291,12 @@ export default function PublicEntryForm() {
           : null,
       );
       setWaitlistedRoundIds(waitlistedIds);
+      setConfirmedTotalFee(
+        Number.isFinite(Number(entryResult.totalFee))
+          ? Number(entryResult.totalFee)
+          : null,
+      );
+      setConfirmedPricing(entryResult.pricing || null);
       setSuccess(true);
       if (entryResult.success) return;
 
@@ -1698,6 +1755,43 @@ export default function PublicEntryForm() {
     });
   });
 
+  const selectedEntrySubtotal = formData.selected_rounds.reduce((total, roundId) => {
+    const round = trialRounds.find((item) => item.id === roundId);
+    if (!round) return total;
+    const isFeo = formData.feo_selections.includes(roundId);
+    return total + Number(isFeo ? round.trial_classes?.feo_price || 0 : round.trial_classes?.entry_fee || 0);
+  }, 0);
+  const estimatedDeals = pricingDeals.reduce<Array<{ deal: PublicPricingDeal; discount: number }>>((matches, deal) => {
+    const selected = formData.selected_rounds
+      .map((id) => trialRounds.find((round) => round.id === id))
+      .filter((round): round is TrialRound => Boolean(round));
+    const eligible = selected.filter((round) => deal.count_feo || !formData.feo_selections.includes(round.id));
+    const required = Number(deal.required_count || 1);
+    let qualifies = false;
+    if (deal.qualification_type === "regular_runs") qualifies = eligible.length >= required;
+    else if (deal.qualification_type === "class_runs") qualifies = eligible.filter((round) => deal.class_ids?.includes(round.trial_class_id)).length >= required;
+    else if (deal.qualification_type === "day_runs") qualifies = eligible.filter((round) => deal.day_numbers?.includes(round.trial_classes?.trial_days?.day_number || 0)).length >= required;
+    else if (deal.qualification_type === "trial_runs" || deal.qualification_type === "league_runs") qualifies = eligible.length >= required;
+    else if (deal.qualification_type === "early_entry") qualifies = Boolean(deal.deadline_at && Date.now() <= new Date(deal.deadline_at).getTime());
+    else if (deal.qualification_type === "seminar") qualifies = formData.seminar_requested;
+    if (!qualifies) return matches;
+    const discount = Math.max(0, Math.min(selectedEntrySubtotal, deal.reward_type === "percent" ? selectedEntrySubtotal * Number(deal.reward_value || 0) / 100 : Number(deal.reward_value || 0)));
+    return discount > 0 ? [...matches, { deal, discount }] : matches;
+  }, []);
+  const stackableEstimate = estimatedDeals.filter(({ deal }) => deal.allow_stacking);
+  const bestNonStackableEstimate = estimatedDeals.filter(({ deal }) => !deal.allow_stacking).sort((a, b) => b.discount - a.discount || b.deal.priority - a.deal.priority)[0];
+  const estimatedDiscount = Math.min(selectedEntrySubtotal, stackableEstimate.reduce((total, item) => total + item.discount, 0) + (bestNonStackableEstimate?.discount || 0));
+  const estimatedAppliedDeals = [...stackableEstimate, ...(bestNonStackableEstimate ? [bestNonStackableEstimate] : [])];
+  const formatOffer = (deal: PublicPricingDeal) => {
+    const saving = deal.reward_type === "percent" ? `${Number(deal.reward_value)}% off` : `$${Number(deal.reward_value).toFixed(2)} off`;
+    const runs = `${Number(deal.required_count || 1)} ${deal.count_feo ? "runs" : "regular runs"}`;
+    if (deal.qualification_type === "class_runs") return `${deal.name} — enter ${runs} in the selected class${Number(deal.required_count || 1) === 1 ? "" : "es"}; ${saving}.`;
+    if (deal.qualification_type === "day_runs") return `${deal.name} — enter ${runs} on the selected day; ${saving}.`;
+    if (deal.qualification_type === "early_entry") return `${deal.name} — enter before the listed deadline; ${saving}.`;
+    if (deal.qualification_type === "seminar") return `${deal.name} — add the seminar package; ${saving}.`;
+    return `${deal.name} — enter ${runs}; ${saving}.`;
+  };
+
   // ============================================
   // EFFECTS
   // ============================================
@@ -1912,10 +2006,14 @@ export default function PublicEntryForm() {
       .filter((item): item is NonNullable<typeof item> => item !== null);
 
     // Calculate total
-    const totalFee = selectedClassDetails.reduce(
+    const runTotal = selectedClassDetails.reduce(
       (sum, item) => sum + (item?.isWaitlisted ? 0 : item?.fee || 0),
       0,
     );
+    const seminarFee = formData.seminar_requested && seminar?.is_open ? Number((formData.seminar_seat_type === 'handler' ? (seminar as any).handler_fee : (seminar as any).audit_fee) || 0) : 0;
+    const seminarDiscount = formData.seminar_requested && formData.seminar_seat_type === 'handler' && selectedClassDetails.filter(item => !item.isWaitlisted && item.entryType === 'Regular').length >= Number(seminar?.required_regular_runs || 1) ? Number(seminar?.trial_discount || 0) : 0;
+    const calculatedTotalFee = runTotal + seminarFee - seminarDiscount;
+    const totalFee = confirmedTotalFee ?? calculatedTotalFee;
 
     // If updating, show what changed
     const isUpdate = existingEntry !== null;
@@ -2105,6 +2203,7 @@ export default function PublicEntryForm() {
 
               {/* Total */}
               <div className="mt-4 pt-4 border-t border-gray-200">
+                {seminarFee > 0 && <><div className="flex justify-between text-sm"><span>Seminar ({formData.seminar_seat_type === 'handler' ? 'handler space' : 'audit space'})</span><span>${seminarFee.toFixed(2)}</span></div>{seminarDiscount > 0 && <div className="flex justify-between text-sm text-green-700"><span>Handler package discount</span><span>-${seminarDiscount.toFixed(2)}</span></div>}</>}
                 <div className="flex justify-between items-center">
                   <span className="font-semibold text-gray-900">
                     Total Entry Fee:
@@ -2113,6 +2212,23 @@ export default function PublicEntryForm() {
                     ${totalFee.toFixed(2)}
                   </span>
                 </div>
+                {confirmedPricing && (
+                  <div className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
+                    <p className="font-semibold">Confirmed price details</p>
+                    {confirmedPricing.appliedDeals.map((deal, index) => (
+                      <div key={`${deal.id || deal.name || 'deal'}-${index}`} className="mt-1 flex justify-between gap-4">
+                        <span>{deal.name || 'Entry offer'}</span>
+                        <span>-${Number(deal.discount || 0).toFixed(2)}</span>
+                      </div>
+                    ))}
+                    {confirmedPricing.seminarFee > 0 && (
+                      <div className="mt-1 flex justify-between gap-4"><span>Seminar registration</span><span>${confirmedPricing.seminarFee.toFixed(2)}</span></div>
+                    )}
+                    {confirmedPricing.seminarDiscount > 0 && (
+                      <div className="mt-1 flex justify-between gap-4"><span>Seminar package discount</span><span>-${confirmedPricing.seminarDiscount.toFixed(2)}</span></div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2352,6 +2468,31 @@ export default function PublicEntryForm() {
             </div>
           </CardContent>
         </Card>
+
+        {seminar && seminar.is_open && (
+          <Card className="mb-6 border-indigo-200 bg-indigo-50/40">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2"><Calendar className="h-5 w-5" />{seminar.title}</CardTitle>
+              <CardDescription>{seminar.description || "Optional seminar registration, once per handler."}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <Checkbox checked={formData.seminar_requested} onCheckedChange={(checked) => setFormData(prev => ({ ...prev, seminar_requested: checked === true }))} />
+                <span className="text-sm"><strong>Add a seminar registration</strong><br />Choose handler space to bring a dog, or audit space to observe without a dog.</span>
+              </label>
+              {formData.seminar_requested && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Button type="button" disabled={seminar.handler_spots_remaining === 0} variant={formData.seminar_seat_type==='handler'?'default':'outline'} onClick={()=>setFormData(p=>({...p,seminar_seat_type:'handler'}))}>
+                  Handler space{seminar.handler_spots_remaining !== null && seminar.handler_spots_remaining !== undefined ? ` · ${seminar.handler_spots_remaining} available` : ''}
+                </Button>
+                <Button type="button" disabled={seminar.audit_spots_remaining === 0} variant={formData.seminar_seat_type==='audit'?'default':'outline'} onClick={()=>setFormData(p=>({...p,seminar_seat_type:'audit'}))}>
+                  Audit space{seminar.audit_spots_remaining !== null && seminar.audit_spots_remaining !== undefined ? ` · ${seminar.audit_spots_remaining} available` : ''}
+                </Button>
+              </div>}
+              {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type==='handler' ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for the trial discount.` : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the run-based trial discount.`}</p>}
+              <p className="text-xs text-slate-600">The final package total is confirmed after submission, because qualifying regular runs are counted across this handler’s entries.</p>
+            </CardContent>
+          </Card>
+        )}
 
         {/* ========== NEW SECTION 2: VOLUNTEER POSITIONS ========== */}
         <Card className="mb-6">
@@ -2826,6 +2967,42 @@ export default function PublicEntryForm() {
                     </AlertDescription>
                   </Alert>
 
+                  {pricingDeals.length > 0 && (
+                    <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+                      <h3 className="font-semibold">Available entry offers</h3>
+                      <ul className="mt-2 list-disc space-y-1 pl-5">
+                        {pricingDeals.map((deal) => (
+                          <li key={deal.id}>{formatOffer(deal)}</li>
+                        ))}
+                      </ul>
+
+                      {formData.selected_rounds.length > 0 && (
+                        <div className="mt-3 border-t border-emerald-200 pt-3">
+                          {estimatedAppliedDeals.length > 0 ? (
+                            <>
+                              <p>
+                                <strong>You currently qualify for:</strong>{" "}
+                                {estimatedAppliedDeals.map(({ deal }) => deal.name).join(", ")}.
+                              </p>
+                              <p className="mt-1 font-semibold">
+                                Estimated selected-run total: ${(selectedEntrySubtotal - estimatedDiscount).toFixed(2)}
+                                <span className="ml-2 font-normal text-emerald-800">(includes ${estimatedDiscount.toFixed(2)} in offers)</span>
+                              </p>
+                            </>
+                          ) : (
+                            <p>
+                              <strong>No offer is estimated yet.</strong> Add qualifying runs to see an estimate.
+                            </p>
+                          )}
+                          <p className="mt-2 text-xs text-emerald-800">
+                            This is an estimate for the runs selected on this form. The final total is confirmed when you submit.
+                            Handler-based offers can change if another dog is entered, edited, or waitlisted.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {error && (
                     <Alert
                       variant="destructive"
@@ -2844,7 +3021,12 @@ export default function PublicEntryForm() {
                   {Object.keys(roundsByDay).length > 0 ? (
                     <>
                       {/* Day Tabs - ENHANCED VISIBILITY */}
-                      <TabsList className="grid w-full grid-cols-5 mb-0 bg-gray-100 p-1">
+                      <TabsList
+                        className="grid w-full mb-0 bg-gray-100 p-1 gap-1 h-auto"
+                        style={{
+                          gridTemplateColumns: `repeat(${Math.max(1, Object.keys(roundsByDay).length)}, minmax(0, 1fr))`,
+                        }}
+                      >
                         {Object.keys(roundsByDay)
                           .sort()
                           .map((day) => {
@@ -2861,6 +3043,7 @@ export default function PublicEntryForm() {
                                 value={day}
                                 disabled={!isDayAccepting}
                                 className={`
+              min-w-0 h-auto px-1 py-2 sm:px-3
               ${!isDayAccepting ? "opacity-50 cursor-not-allowed bg-gray-200" : ""}
               data-[state=active]:bg-orange-600 data-[state=active]:text-white 
               data-[state=active]:font-bold data-[state=inactive]:bg-white 
@@ -2869,14 +3052,14 @@ export default function PublicEntryForm() {
               data-[state=inactive]:border-gray-300 transition-all
             `}
                               >
-                                <div className="text-center">
-                                  <div className="font-semibold flex items-center justify-center gap-1">
+                                <div className="text-center min-w-0 leading-tight">
+                                  <div className="font-semibold text-sm sm:text-base flex items-center justify-center gap-1 whitespace-nowrap">
                                     Day {day}
                                     {!isDayAccepting && (
                                       <Lock className="h-3 w-3" />
                                     )}
                                   </div>
-                                  <div className="text-xs">
+                                  <div className="text-[11px] sm:text-xs break-words leading-tight mt-1">
                                     {dayDate ? formatDayDate(dayDate) : ""}
                                   </div>
                                   {!isDayAccepting && (

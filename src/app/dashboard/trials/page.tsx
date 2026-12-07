@@ -229,10 +229,12 @@ export default function TrialsPage() {
     collaborators: Link2,
     application: ClipboardCheck,
     premium: FileSignature,
+    seminar: Calendar,
     'copy-entry-link': Copy,
     entries: Users,
     'time-calculator': Clock,
     financials: DollarSign,
+    'pricing-deals': DollarSign,
     'close-to-titles': Trophy,
     'obedience-plans': ListOrdered,
     'live-event': PlayCircle,
@@ -625,7 +627,8 @@ export default function TrialsPage() {
 
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                       {TRIAL_WORKFLOW.filter((item) =>
-                        hasTrialPermission(effectiveRoleForTrial(trial), item.permission)
+                        hasTrialPermission(effectiveRoleForTrial(trial), item.permission) &&
+                        (!item.administratorOnly || user?.role === 'administrator')
                       )
                         .flatMap((item) =>
                           item.key === 'premium' && trial.trial_status === 'draft'

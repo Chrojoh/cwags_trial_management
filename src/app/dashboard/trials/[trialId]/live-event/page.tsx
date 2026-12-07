@@ -330,6 +330,8 @@ export default function LiveEventManagementPage() {
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [classCounts, setClassCounts] = useState<Record<string, number>>({});
   const [showAddEntryModal, setShowAddEntryModal] = useState(false);
+  const [isDayOfEntryMode, setIsDayOfEntryMode] = useState(false);
+  const [dayOfEntryRoundIds, setDayOfEntryRoundIds] = useState<string[]>([]);
   const [liveVerifyDialog, setLiveVerifyDialog] = useState<{
     handler_name: string;
     dog_call_name: string;
@@ -375,7 +377,10 @@ export default function LiveEventManagementPage() {
     }>
   >([]);
   const [selectedPrintDay, setSelectedPrintDay] = useState<string | null>(null);
-  const [scoreSheetExportLayout, setScoreSheetExportLayout] = useState<'paired' | 'single'>('paired');
+  const [scoreSheetExportLayout, setScoreSheetExportLayout] = useState<'paired' | 'single'>(
+    'paired'
+  );
+  const [missingObediencePlans, setMissingObediencePlans] = useState<string[]>([]);
   const [rallyCourseMapFiles, setRallyCourseMapFiles] = useState<Record<string, File | null>>({});
   const [newEntryData, setNewEntryData] = useState({
     handler_name: '',
@@ -384,6 +389,24 @@ export default function LiveEventManagementPage() {
     entry_type: 'regular',
     jump_height: '',
   });
+
+  const dayOfEntryRoundOptions = selectedClass
+    ? trialClasses
+        .filter(
+          (round) =>
+            round.class_id === selectedClass.class_id &&
+            round.trial_day_id === selectedClass.trial_day_id
+        )
+        .sort((left, right) => Number(left.round_number || 0) - Number(right.round_number || 0))
+    : [];
+
+  const openDayOfEntryModal = () => {
+    if (!selectedClass) return;
+    setSelectedRound(Number(selectedClass.round_number || 1));
+    setDayOfEntryRoundIds([selectedClass.id]);
+    setIsDayOfEntryMode(true);
+    setShowAddEntryModal(true);
+  };
 
   const renderClassesByDay = () => {
     if (trialClasses.length === 0) {
@@ -537,9 +560,7 @@ export default function LiveEventManagementPage() {
                 <Badge
                   variant="secondary"
                   className={`text-xs ${
-                    selectedClass?.id === round.id
-                      ? 'border-white/40 bg-white/20 text-white'
-                      : ''
+                    selectedClass?.id === round.id ? 'border-white/40 bg-white/20 text-white' : ''
                   }`}
                 >
                   {classCounts[round.id] || 0}
@@ -608,20 +629,21 @@ export default function LiveEventManagementPage() {
     }
   }, [selectedClass]);
 
-  useEffect(() => {
-    if (selectedClass) {
-      loadClassEntries();
-    }
-  }, [selectedClass]);
-
   // Refresh the selected class after score changes.
   useEffect(() => {
     // Listen for score updates from Score Entry tab
-    const handleScoresUpdated = () => {
-      console.log('🔄 Scores updated, reloading class entries...');
-      if (selectedClass) {
-        loadClassEntries();
-      }
+    const handleScoresUpdated = (event: Event) => {
+      const savedScores = (event as CustomEvent<{ scores?: any[] }>).detail?.scores || [];
+      const scoreBySelection = new Map(
+        savedScores.map((score) => [score.entry_selection_id, score])
+      );
+      setClassEntries((current) =>
+        current.map((entry) =>
+          scoreBySelection.has(entry.id)
+            ? { ...entry, scores: [scoreBySelection.get(entry.id)] }
+            : entry
+        )
+      );
     };
 
     window.addEventListener('scoresUpdated', handleScoresUpdated);
@@ -629,7 +651,7 @@ export default function LiveEventManagementPage() {
     return () => {
       window.removeEventListener('scoresUpdated', handleScoresUpdated);
     };
-  }, [selectedClass]); // Re-run when selectedClass changes
+  }, []);
 
   const loadTrialData = async () => {
     try {
@@ -651,11 +673,15 @@ export default function LiveEventManagementPage() {
       }
 
       const allClassRounds: TrialClass[] = [];
+      const classRoundResults = await Promise.all(
+        (classesResult.data || []).map(async (cls: any) => ({
+          cls,
+          result: await simpleTrialOperations.getTrialRounds(cls.id),
+        }))
+      );
 
-      for (const cls of classesResult.data || []) {
+      for (const { cls, result: roundsResult } of classRoundResults) {
         try {
-          const roundsResult = await simpleTrialOperations.getTrialRounds(cls.id);
-
           if (roundsResult.success && roundsResult.data && roundsResult.data.length > 0) {
             console.log(`Found ${roundsResult.data.length} rounds for class ${cls.class_name}`);
 
@@ -823,7 +849,6 @@ export default function LiveEventManagementPage() {
             // Check if the selection has a games_subclass field and it matches
             subclassMatches =
               !selection.games_subclass || selection.games_subclass === targetSubclass;
-
           }
 
           if (roundMatches && subclassMatches) {
@@ -896,7 +921,11 @@ export default function LiveEventManagementPage() {
     }
   };
 
-  const promoteWaitlistedSelection = async (entry: ClassEntry, queueIndex: number, increaseCapacity = false) => {
+  const promoteWaitlistedSelection = async (
+    entry: ClassEntry,
+    queueIndex: number,
+    increaseCapacity = false
+  ) => {
     if (!selectedClass) return;
 
     if (queueIndex > 0 && !increaseCapacity) {
@@ -1033,7 +1062,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         const { data } = await supabase.auth.getSession();
         const response = await fetch(`/api/trials/${trialId}/entry-operations`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token || ''}` },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${data.session?.access_token || ''}`,
+          },
           body: JSON.stringify({ operation: 'entry_type', selectionId: entryId, entryType: value }),
         });
         const payload = await response.json().catch(() => ({}));
@@ -1195,8 +1227,15 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       const { data } = await supabase.auth.getSession();
       const response = await fetch(`/api/trials/${trialId}/entry-operations`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token || ''}` },
-        body: JSON.stringify({ operation: 'substitute', selectionId: entrySelectionId, cwagsNumber: formattedNewCwags }),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${data.session?.access_token || ''}`,
+        },
+        body: JSON.stringify({
+          operation: 'substitute',
+          selectionId: entrySelectionId,
+          cwagsNumber: formattedNewCwags,
+        }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || 'Failed to substitute dog');
@@ -1204,7 +1243,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       await loadAllClassCounts();
       setSubstitutingEntryId(null);
       setNewCwagsNumber('');
-      alert(`Substitution complete. The round now belongs to ${payload.result?.dogName || formattedNewCwags}.`);
+      alert(
+        `Substitution complete. The round now belongs to ${payload.result?.dogName || formattedNewCwags}.`
+      );
       return;
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Failed to substitute dog');
@@ -2128,6 +2169,67 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
     }
   };
 
+  const addDayOfEntry = async () => {
+    if (
+      !selectedClass ||
+      !newEntryData.handler_name ||
+      !newEntryData.dog_call_name ||
+      !newEntryData.cwags_number ||
+      dayOfEntryRoundIds.length === 0
+    ) {
+      setError('A C-WAGS number, handler, dog, and at least one round are required.');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError(null);
+      const response = await fetch(`/api/trials/${trialId}/day-of-entry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roundIds: dayOfEntryRoundIds,
+          cwagsNumber: formatCwagsNumber(newEntryData.cwags_number),
+          handlerName: newEntryData.handler_name,
+          dogName: newEntryData.dog_call_name,
+          entryType: newEntryData.entry_type,
+          jumpHeight: newEntryData.jump_height || null,
+          gamesSubclass: selectedGamesSubclass,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload.error || 'Day-of entry could not be saved.');
+      }
+
+      const addedRounds = Array.isArray(payload.result?.rounds) ? payload.result.rounds : [];
+      await loadClassEntries();
+      await loadAllClassCounts();
+      setNewEntryData({
+        handler_name: '',
+        dog_call_name: '',
+        cwags_number: '',
+        entry_type: 'regular',
+        jump_height: '',
+      });
+      setSelectedGamesSubclass(null);
+      setDayOfEntryRoundIds([]);
+      setIsDayOfEntryMode(false);
+      setShowAddEntryModal(false);
+      window.dispatchEvent(new CustomEvent('dayOfEntryAdded'));
+      alert(
+        `${newEntryData.dog_call_name} added to ${addedRounds
+          .map((round: { roundNumber?: number }) => `Round ${round.roundNumber}`)
+          .join(', ')}.`
+      );
+    } catch (error) {
+      console.error('Day-of entry failed:', error);
+      setError(error instanceof Error ? error.message : 'Day-of entry could not be saved.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const addNewEntry = async () => {
     if (
       !selectedClass ||
@@ -2211,7 +2313,6 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         if (existingEntry) {
           console.log('✅ Found existing entry, reusing entry_id:', existingEntry.id);
           entryId = existingEntry.id;
-
         } else {
           console.log('🆕 No existing entry found, creating new one');
           isNewEntry = true;
@@ -2344,7 +2445,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
               created_new_entry: false,
             });
           } catch (journalError) {
-            console.error('Live Event selection update saved but journal logging failed:', journalError);
+            console.error(
+              'Live Event selection update saved but journal logging failed:',
+              journalError
+            );
             alert(
               'The running position was updated, but the activity journal could not be updated. ' +
                 'Please note this action and contact an administrator if the journal remains incomplete.'
@@ -2394,14 +2498,14 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         .eq('entry_id', entryId);
 
       if (feeQueryError) {
-        throw new Error('Entry was saved, but total fee could not be recalculated: ' + feeQueryError.message);
+        throw new Error(
+          'Entry was saved, but total fee could not be recalculated: ' + feeQueryError.message
+        );
       }
 
       const recalculatedTotalFee = (savedSelections || []).reduce(
         (total, selection) =>
-          isBillableSelection(selection.entry_status)
-            ? total + Number(selection.fee || 0)
-            : total,
+          isBillableSelection(selection.entry_status) ? total + Number(selection.fee || 0) : total,
         0
       );
       const feeUpdateResult = await simpleTrialOperations.updateEntry(entryId, {
@@ -2409,7 +2513,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       });
 
       if (!feeUpdateResult.success) {
-        throw new Error('Entry selection was saved, but total fee update failed. Please refresh and review the entry.');
+        throw new Error(
+          'Entry selection was saved, but total fee update failed. Please refresh and review the entry.'
+        );
       }
 
       // Record the manual/on-site action in the trial activity journal.
@@ -2581,6 +2687,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       setIsExportProcessing(true);
       setExportType('score-sheets');
       setSelectedPrintDay(null);
+      setMissingObediencePlans([]);
       setRallyCourseMapFiles({});
       setShowDaySelector(true);
     } catch (error) {
@@ -2669,19 +2776,21 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         import('@/lib/rallyScoreSheetPdf'),
       ]);
       const lines: import('@/lib/scentScoreSheetLayout').ScentLine[] = [];
-      const disciplineLines: import('@/lib/disciplineScoreSheetWorkbook').DisciplineScoreSheetLine[] = [];
+      const disciplineLines: import('@/lib/disciplineScoreSheetWorkbook').DisciplineScoreSheetLine[] =
+        [];
       const dayRounds = trialClasses.filter((round) => round.trial_day_id === dayId);
       for (const entry of result.data || []) {
         for (const selection of entry.entry_selections || []) {
           if (!isScorableSelection(selection.entry_status)) continue;
           lines.push({
-            entryId: entry.id, selectionId: selection.id, roundId: selection.trial_round_id,
+            entryId: entry.id,
+            selectionId: selection.id,
+            roundId: selection.trial_round_id,
             handler: entry.handler_name || '',
             dog: (entry.dog_call_name || '') + (selection.entry_type === 'feo' ? ' (FEO)' : ''),
             registration: entry.cwags_number || '',
-            runningPosition: selection.running_position == null
-              ? null
-              : Number(selection.running_position),
+            runningPosition:
+              selection.running_position == null ? null : Number(selection.running_position),
           });
           for (const round of dayRounds) {
             let baseRoundId = round.id;
@@ -2716,18 +2825,16 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           }
         }
       }
-      const pages = buildScentPages(
-        dayRounds,
-        lines,
-        layout === 'paired' ? 2 : 1
-      );
+      const pages = buildScentPages(dayRounds, lines, layout === 'paired' ? 2 : 1);
       const [year, month, day] = selectedDay.trial_date.split('-');
       const date = `${month}/${day}/${year}`;
       const hasScent = pages.length > 0;
       const isRallyRound = (round: TrialClass) => {
         const type = round.class_type.toLowerCase();
         const name = round.class_name.toLowerCase();
-        return type === 'rally' || type === 'zoom' || name.includes('rally') || name.includes('zoom');
+        return (
+          type === 'rally' || type === 'zoom' || name.includes('rally') || name.includes('zoom')
+        );
       };
       const rallyRounds = dayRounds.filter(isRallyRound);
       const obedienceRounds = dayRounds.filter(
@@ -2743,8 +2850,12 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         return;
       }
 
-      const obedienceTemplates: import('@/lib/disciplineScoreSheetPdf').OfficialObediencePdfTemplates = {};
-      const obediencePlansByRound: Record<string, import('@/lib/obedienceRules').ObedienceClassPlan | undefined> = {};
+      const obedienceTemplates: import('@/lib/disciplineScoreSheetPdf').OfficialObediencePdfTemplates =
+        {};
+      const obediencePlansByRound: Record<
+        string,
+        import('@/lib/obedienceRules').ObedienceClassPlan | undefined
+      > = {};
       const obedienceTemplatePaths: Record<1 | 2 | 3 | 4 | 5, string> = {
         1: '/templates/obedience-pdf/level-1.pdf',
         2: '/templates/obedience-pdf/level-2.pdf',
@@ -2752,36 +2863,55 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         4: '/templates/obedience-pdf/level-4.pdf',
         5: '/templates/obedience-pdf/level-5.pdf',
       };
-      const obedienceLevels = [...new Set(dayRounds
-        .filter((round) => round.class_type.toLowerCase() === 'obedience')
-        .map((round) => {
-          const match = round.class_name.match(/(?:obedience\s*)?(?:level\s*)?([1-5])\b/i);
-          return (match ? Number(match[1]) : 1) as 1 | 2 | 3 | 4 | 5;
-        }))];
-      await Promise.all(obedienceLevels.map(async (level) => {
-        const response = await fetch(obedienceTemplatePaths[level]);
-        if (!response.ok) {
-          throw new Error(`Unable to load the official C-WAGS Obedience Level ${level} score sheet.`);
-        }
-        obedienceTemplates[level] = new Uint8Array(await response.arrayBuffer());
-      }));
+      const obedienceLevels = [
+        ...new Set(
+          dayRounds
+            .filter((round) => round.class_type.toLowerCase() === 'obedience')
+            .map((round) => {
+              const match = round.class_name.match(/(?:obedience\s*)?(?:level\s*)?([1-5])\b/i);
+              return (match ? Number(match[1]) : 1) as 1 | 2 | 3 | 4 | 5;
+            })
+        ),
+      ];
+      await Promise.all(
+        obedienceLevels.map(async (level) => {
+          const response = await fetch(obedienceTemplatePaths[level]);
+          if (!response.ok) {
+            throw new Error(
+              `Unable to load the official C-WAGS Obedience Level ${level} score sheet.`
+            );
+          }
+          obedienceTemplates[level] = new Uint8Array(await response.arrayBuffer());
+        })
+      );
       if (obedienceRounds.length > 0) {
         const { data } = await getSupabaseBrowser().auth.getSession();
         const token = data.session?.access_token;
         if (!token) throw new Error('Your session has expired.');
         const planResponse = await fetch(`/api/trials/${trialId}/obedience-plans`, {
-          headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
         });
         if (planResponse.ok) {
           const planBody = await planResponse.json();
           for (const [roundId, revision] of Object.entries(planBody.finalizedPlans || {})) {
-            obediencePlansByRound[roundId] = (revision as { plan?: import('@/lib/obedienceRules').ObedienceClassPlan }).plan;
+            obediencePlansByRound[roundId] = (
+              revision as { plan?: import('@/lib/obedienceRules').ObedienceClassPlan }
+            ).plan;
           }
           const missingPlans = obedienceRounds.filter((round) => !obediencePlansByRound[round.id]);
           if (missingPlans.length > 0) {
-            throw new Error(`Finalize the Obedience Class Plan before printing official score sheets: ${missingPlans.map((round) => `${round.class_name} Round ${round.round_number}`).join(', ')}.`);
+            setMissingObediencePlans(
+              missingPlans.map(
+                (round) => `${round.class_name} — Round ${round.round_number || 1}`
+              )
+            );
+            return;
           }
-        } else throw new Error('Unable to verify finalized Obedience Class Plans. Official Obedience score sheets were not generated.');
+        } else
+          throw new Error(
+            'Unable to verify finalized Obedience Class Plans. Official Obedience score sheets were not generated.'
+          );
       }
 
       const safeTrialName = trial.trial_name.replace(/[^a-zA-Z0-9]/g, '_');
@@ -2804,36 +2934,42 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         download(
           new Uint8Array(scentBytes),
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          `Scent-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.xlsx`,
+          `Scent-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.xlsx`
         );
-        exported.push(`Scent Excel (${layout === 'paired' ? '2 rounds per sheet' : '1 round per sheet'})`);
+        exported.push(
+          `Scent Excel (${layout === 'paired' ? '2 rounds per sheet' : '1 round per sheet'})`
+        );
       }
 
       if (rallyRounds.length > 0) {
         const templateResponse = await fetch('/templates/rally/rally-judge-sheet.pdf');
-        if (!templateResponse.ok) throw new Error('Unable to load the Rally judge score-sheet template.');
-        const courseMaps: Record<string, import('@/lib/rallyScoreSheetPdf').RallyCourseMapUpload> = {};
-        await Promise.all(rallyRounds.map(async (round) => {
-          const file = rallyCourseMapFiles[round.id];
-          if (!file) return;
-          courseMaps[round.id] = {
-            bytes: new Uint8Array(await file.arrayBuffer()),
-            mimeType: file.type,
-            fileName: file.name,
-          };
-        }));
+        if (!templateResponse.ok)
+          throw new Error('Unable to load the Rally judge score-sheet template.');
+        const courseMaps: Record<string, import('@/lib/rallyScoreSheetPdf').RallyCourseMapUpload> =
+          {};
+        await Promise.all(
+          rallyRounds.map(async (round) => {
+            const file = rallyCourseMapFiles[round.id];
+            if (!file) return;
+            courseMaps[round.id] = {
+              bytes: new Uint8Array(await file.arrayBuffer()),
+              mimeType: file.type,
+              fileName: file.name,
+            };
+          })
+        );
         const rallyPdf = await createRallyScoreSheetPdf(
           new Uint8Array(await templateResponse.arrayBuffer()),
           rallyRounds,
           disciplineLines,
           trial.trial_name,
           date,
-          courseMaps,
+          courseMaps
         );
         download(
           rallyPdf,
           'application/pdf',
-          `Rally-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.pdf`,
+          `Rally-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.pdf`
         );
         exported.push('Rally PDF (1 participant per page)');
       }
@@ -2848,12 +2984,12 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           date,
           obedienceTemplates,
           new Uint8Array(await logoResponse.arrayBuffer()),
-          obediencePlansByRound,
+          obediencePlansByRound
         );
         download(
           otherBytes,
           'application/pdf',
-          `Participant-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.pdf`,
+          `Participant-Score-Sheets-${safeTrialName}-${selectedDay.trial_date}.pdf`
         );
         exported.push('Obedience PDF (1 round and 1 participant per page)');
       }
@@ -2873,7 +3009,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
     }
   };
 
-  const exportRunningOrderToExcel = async (selectedDayId: string) => {
+    const exportRunningOrderToExcel = async (selectedDayId: string) => {
     if (!selectedClass || !trial) return;
 
     try {
@@ -2928,7 +3064,6 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         const aClassName = a.className || '';
         const bClassName = b.className || '';
 
-        // First sort by class order
         const classOrderA = getClassOrder(aClassName);
         const classOrderB = getClassOrder(bClassName);
 
@@ -2936,119 +3071,96 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           return classOrderA - classOrderB;
         }
 
-        // Then sort by round number within the same class
         return a.roundNumber - b.roundNumber;
       });
 
-      // The shared trial loader already includes the scores nested under each
-      // selection. Reusing them keeps this export scoped to the selected trial
-      // and avoids Supabase's 1,000-row cap on a global scores query.
       const entriesResult = await simpleTrialOperations.getTrialEntriesWithSelections(trialId);
       if (entriesResult.success) {
         const scoresMap = new Map<string, any>();
         (entriesResult.data || []).forEach((entry: any) => {
           (entry.entry_selections || []).forEach((selection: any) => {
-            const score = Array.isArray(selection.scores)
-              ? selection.scores[0]
-              : selection.scores;
+            const score = Array.isArray(selection.scores) ? selection.scores[0] : selection.scores;
             if (score) scoresMap.set(selection.id, score);
           });
         });
 
-        // Populate entries for each column with updated result logic
+        // Populate entries for each column
         classRounds.forEach((col) => {
           const entries: any[] = [];
           (entriesResult.data || []).forEach((entry: any) => {
             (entry.entry_selections || []).forEach((selection: any) => {
               if (selection.trial_round_id === col.roundId) {
-                // FILTER OUT WITHDRAWN ENTRIES FROM EXCEL EXPORT
                 const entryStatus = selection.entry_status?.toLowerCase() || 'entered';
-                if (isScorableSelection(entryStatus)) {
-                  const isFeo = selection.entry_type === 'feo';
-                  const handlerName = entry.handler_name;
+                const isFeo = selection.entry_type === 'feo';
+                const handlerName = entry.handler_name || '';
 
-                  // Add "(FEO)" suffix to dog name if it's an FEO entry
-                  const dogName = isFeo ? `${entry.dog_call_name} (FEO)` : entry.dog_call_name;
+                // FIX #1: Safeguard dog labels for FEO runs
+                const dogName = isFeo ? `${entry.dog_call_name || ''} (FEO)` : (entry.dog_call_name || '');
 
-                  // UPDATED: Get the score data and determine proper result display
-                  let resultDisplay = '';
+                // Determine proper result display text
+                let resultDisplay = '';
+                const score = scoresMap?.get(selection.id);
+                
+                // Add explicit "WD" result suffix text if the dog was scratched
+                if (entryStatus === 'withdrawn' || entryStatus === 'wd') {
+                  resultDisplay = 'WD';
+                } else if (entryStatus === 'no_show' || entryStatus === 'absent') {
+                  resultDisplay = 'Abs';
+                } else if (isFeo) {
+                  resultDisplay = 'FEO';
+                } else if (score) {
+                  const className = col.className || '';
+                  const isRallyOrObedience =
+                    className.toLowerCase().includes('starter') ||
+                    className.toLowerCase().includes('advanced') ||
+                    className.toLowerCase().includes('pro') ||
+                    className.toLowerCase().includes('obedience') ||
+                    className.toLowerCase().includes('zoom') ||
+                    className.toLowerCase().includes('rally');
 
-                  // Get score for this entry selection
-                  const score = scoresMap?.get(selection.id);
-                  if (entryStatus === 'no_show' || entryStatus === 'absent') {
-                    resultDisplay = 'Abs';
-                  } else if (isFeo) {
-                    resultDisplay = 'FEO';
-                  } else if (score) {
-                    // Check if this is a rally or obedience class
-                    const className = col.className || '';
-                    const isRallyOrObedience =
-                      className.toLowerCase().includes('starter') ||
-                      className.toLowerCase().includes('advanced') ||
-                      className.toLowerCase().includes('pro') ||
-                      className.toLowerCase().includes('obedience') ||
-                      className.toLowerCase().includes('zoom') ||
-                      className.toLowerCase().includes('rally');
-
-                    if (
-                      isRallyOrObedience &&
-                      score.numerical_score !== null &&
-                      score.numerical_score !== undefined
-                    ) {
-                      // Rally/Obedience: show score or NQ
-                      const passingScore = className.toLowerCase().includes('obedience 5')
-                        ? 120
-                        : 70;
-                      if (score.numerical_score >= passingScore && score.pass_fail === 'Pass') {
-                        resultDisplay = score.numerical_score.toString(); // Show actual score
-                      } else {
-                        resultDisplay = 'NQ'; // Not Qualified
-                      }
+                  if (isRallyOrObedience && score.numerical_score !== null && score.numerical_score !== undefined) {
+                    const passingScore = className.toLowerCase().includes('obedience 5') ? 120 : 70;
+                    if (score.numerical_score >= passingScore && score.pass_fail === 'Pass') {
+                      resultDisplay = score.numerical_score.toString();
                     } else {
-                      // Other class types (scent, games)
-                      // Check if it's a Games subclass symbol (GB, BJ, P, T, C)
-                      const gamesSubclasses = ['GB', 'BJ', 'P', 'T', 'C'];
-                      if (gamesSubclasses.includes(score.pass_fail)) {
-                        resultDisplay = score.pass_fail; // Show subclass symbol directly
-                      } else if (score.pass_fail === 'Pass') {
-                        resultDisplay = 'Pass';
-                      } else if (score.pass_fail === 'Fail') {
-                        resultDisplay = 'F';
-                      } else if (score.pass_fail === 'NQ') {
-                        resultDisplay = 'NQ';
-                      } else if (score.pass_fail === 'FEO') {
-                        resultDisplay = 'FEO';
-                      } else if (score.pass_fail === 'ABS') {
-                        resultDisplay = 'Abs';
-                      } else {
-                        resultDisplay = '-';
-                      }
+                      resultDisplay = 'NQ';
                     }
                   } else {
-                    resultDisplay = '-'; // No score
+                    const gamesSubclasses = ['GB', 'BJ', 'P', 'T', 'C'];
+                    if (gamesSubclasses.includes(score.pass_fail)) {
+                      resultDisplay = score.pass_fail;
+                    } else if (score.pass_fail === 'Pass') {
+                      resultDisplay = 'Pass';
+                    } else if (score.pass_fail === 'Fail') {
+                      resultDisplay = 'F';
+                    } else if (score.pass_fail === 'NQ') {
+                      resultDisplay = 'NQ';
+                    } else if (score.pass_fail === 'FEO') {
+                      resultDisplay = 'FEO';
+                    } else if (score.pass_fail === 'ABS') {
+                      resultDisplay = 'Abs';
+                    } else {
+                      resultDisplay = '-';
+                    }
                   }
-
-                  entries.push({
-                    position: selection.running_position,
-                    handlerName: handlerName,
-                    dogName: dogName,
-                    division: selection.division || null,
-                    jump_height: selection.jump_height || null,
-                    status: selection.entry_status,
-                    result: resultDisplay,
-                  });
                 } else {
-                  console.log(
-                    'Excluding withdrawn entry from Excel:',
-                    entry.handler_name,
-                    entry.dog_call_name
-                  );
+                  resultDisplay = '-';
                 }
+
+                entries.push({
+                  position: selection.running_position || 999,
+                  handlerName: handlerName,
+                  dogName: dogName,
+                  division: selection.division || null,
+                  jump_height: selection.jump_height || null,
+                  status: selection.entry_status,
+                  result: resultDisplay,
+                });
               }
             });
           });
 
-          // Sort entries and renumber positions to be consecutive (1, 2, 3, 4...)
+          // FIX #2: Process BOTH active and withdrawn runs consecutively to maintain full rows
           const sortedEntries = entries.sort((a, b) => a.position - b.position);
           sortedEntries.forEach((entry, index) => {
             entry.position = index + 1;
@@ -3058,14 +3170,11 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         });
       }
 
-      // Create workbook first
       const workbook = XLSX.utils.book_new();
-
-      // Create worksheet with cell objects that include values and styles
       const worksheet: any = {};
       const numColumns = classRounds.length;
 
-      // Row 1: Trial name with full date (merged)
+      // Row 1: Title Header Banner Area
       const titleText = `${trial.trial_name} - ${selectedDay.formatted_date}`;
       worksheet['A1'] = {
         v: titleText,
@@ -3075,7 +3184,6 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         },
       };
 
-      // Fill empty cells for merge
       for (let col = 1; col < numColumns; col++) {
         const cellRef = XLSX.utils.encode_cell({ c: col, r: 0 });
         worksheet[cellRef] = {
@@ -3087,7 +3195,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         };
       }
 
-      // Row 2: Short date format
+      // Row 2: Short Date Header Row
       const [year, month, day] = selectedDay.trial_date.split('-').map(Number);
       const shortDate = new Date(year, month - 1, day, 12, 0, 0).toLocaleDateString('en-US', {
         month: 'short',
@@ -3106,7 +3214,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         };
       }
 
-      // Row 3: Judge names
+      // Row 3: Judge Names Row
       for (let col = 0; col < numColumns; col++) {
         const cellRef = XLSX.utils.encode_cell({ c: col, r: 2 });
         worksheet[cellRef] = {
@@ -3118,7 +3226,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         };
       }
 
-      // Row 4: Class headers
+      // Row 4: Class Header Row Names
       for (let col = 0; col < numColumns; col++) {
         const cellRef = XLSX.utils.encode_cell({ c: col, r: 3 });
         worksheet[cellRef] = {
@@ -3130,7 +3238,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         };
       }
 
-      // Entry rows
+      // Populate Entry Rows
       const maxEntries = Math.max(...classRounds.map((col) => col.entries.length));
 
       for (let entryIndex = 0; entryIndex < maxEntries; entryIndex++) {
@@ -3140,9 +3248,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           let cellValue = '';
 
           if (entry) {
-            const firstName = entry.handlerName.split(' ')[0];
-            // ✅ ADD DIVISION TO CELL VALUE
-            // Build info text with division and/or jump height
+            // FIX #3: Added clean trimming to ensure names don't disappear due to leading spaces
+            const cleanHandlerName = (entry.handlerName || '').trim();
+            const firstName = cleanHandlerName.split(' ')[0] || 'Unknown';
+            
             let infoText = '';
             if (entry.division && entry.jump_height) {
               infoText = ` (${entry.division} / ${entry.jump_height}")`;
@@ -3152,8 +3261,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
               infoText = ` (${entry.jump_height}")`;
             }
 
-            cellValue = `${firstName} - ${entry.dogName}${infoText}`;
 
+
+            cellValue = `${firstName} - ${entry.dogName}${infoText}`;
           }
 
           worksheet[cellRef] = {
@@ -3236,25 +3346,45 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       const workbook = XLSX.utils.book_new();
 
       betaRingNames.forEach((ringName, ringIndex) => {
-        const rows: any[][] = [[trial.trial_name], [selectedDay.formatted_date], [ringName.trim()], []];
+        const rows: any[][] = [
+          [trial.trial_name],
+          [selectedDay.formatted_date],
+          [ringName.trim()],
+          [],
+        ];
         const ringRounds = rounds.filter((round) => (betaAssignments[round.id] ?? 0) === ringIndex);
 
         ringRounds.forEach((round) => {
           let baseRoundId = round.id;
           let targetSubclass = round.games_subclass;
           const suffix = round.id.split('-').pop();
-          if (round.class_type === 'games' && suffix && ['GB', 'BJ', 'T', 'P', 'C'].includes(suffix)) {
+          if (
+            round.class_type === 'games' &&
+            suffix &&
+            ['GB', 'BJ', 'T', 'P', 'C'].includes(suffix)
+          ) {
             baseRoundId = round.id.split('-').slice(0, -1).join('-');
             targetSubclass = suffix;
           }
 
-          const entries: Array<{ storedPosition: number; registration: string; handler: string; dog: string }> = [];
+          const entries: Array<{
+            storedPosition: number;
+            registration: string;
+            handler: string;
+            dog: string;
+          }> = [];
           (result.data || []).forEach((entry: any) => {
             (entry.entry_selections || []).forEach((selection: any) => {
               const roundMatches = selection.trial_round_id === baseRoundId;
               const subclassMatches =
-                round.class_type !== 'games' || !targetSubclass || selection.games_subclass === targetSubclass;
-              if (roundMatches && subclassMatches && isRunningOrderSelection(selection.entry_status)) {
+                round.class_type !== 'games' ||
+                !targetSubclass ||
+                selection.games_subclass === targetSubclass;
+              if (
+                roundMatches &&
+                subclassMatches &&
+                isRunningOrderSelection(selection.entry_status)
+              ) {
                 entries.push({
                   storedPosition: Number(selection.running_position || 0),
                   registration: entry.cwags_number || '',
@@ -3270,7 +3400,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           rows.push([`${round.class_name} - Round ${round.round_number || 1}`]);
           rows.push([`Judge: ${round.judge_name || 'TBA'}`]);
           rows.push(['Running Order', 'Registration Number', 'Handler Name', 'Dog Name']);
-          entries.forEach((entry, index) => rows.push([index + 1, entry.registration, entry.handler, entry.dog]));
+          entries.forEach((entry, index) =>
+            rows.push([index + 1, entry.registration, entry.handler, entry.dog])
+          );
           rows.push([]);
         });
 
@@ -3385,10 +3517,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
             selectedClass={selectedClass}
             trial={trial}
             availableRounds={trialClasses}
-            onAddDayOfEntry={(roundNumber) => {
-              setSelectedRound(roundNumber);
-              setShowAddEntryModal(true);
-            }}
+            onAddDayOfEntry={openDayOfEntryModal}
           />
         )}
       </MainLayout>
@@ -3690,6 +3819,8 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                           if (selectedClass?.round_number) {
                             setSelectedRound(selectedClass.round_number);
                           }
+                          setIsDayOfEntryMode(false);
+                          setDayOfEntryRoundIds([]);
                           setShowAddEntryModal(true);
                         }}
                         variant="outline"
@@ -3995,128 +4126,142 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   )}
                 </CardContent>
               </Card>
-            {selectedClass && (
-              <Card className="border-blue-200 bg-blue-50">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-blue-900">
-                    <Settings className="h-5 w-5" />
-                    Round Capacity
-                  </CardTitle>
-                  <CardDescription>
-                    {selectedClass.class_name}, Round {selectedClass.round_number}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid gap-4 md:grid-cols-3">
-                    <div className="rounded-lg border border-blue-200 bg-white p-4">
-                      <div className="text-sm text-gray-600">Current capacity</div>
-                      <div className="text-2xl font-bold text-blue-900">
-                        {capacityMetrics?.maxEntries || selectedClass.max_entries || 'Unlimited'}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-blue-200 bg-white p-4">
-                      <div className="text-sm text-gray-600">Active entries</div>
-                      <div className="text-2xl font-bold text-blue-900">
-                        {capacityMetrics?.activeEntries ?? classEntries.length}
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-blue-200 bg-white p-4">
-                      <div className="text-sm text-gray-600">Waitlisted</div>
-                      <div className="text-2xl font-bold text-yellow-700">
-                        {capacityMetrics?.waitlistedEntries ?? waitlistedEntries.length}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="flex-1">
-                      <Label htmlFor="round-capacity">Set capacity</Label>
-                      <Input
-                        id="round-capacity"
-                        type="number"
-                        min={Math.max(1, capacityMetrics?.activeEntries ?? classEntries.length)}
-                        step={1}
-                        value={capacityDraft}
-                        onChange={(event) => setCapacityDraft(event.target.value)}
-                        disabled={savingCapacity}
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={savingCapacity}
-                      onClick={() =>
-                        updateRoundCapacity(
-                          Number(capacityMetrics?.maxEntries || selectedClass.max_entries || 0) + 1
-                        )
-                      }
-                    >
-                      Increase by 1
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={savingCapacity || !capacityDraft}
-                      onClick={() => updateRoundCapacity(Number(capacityDraft))}
-                    >
-                      {savingCapacity ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                      Set Capacity
-                    </Button>
-                  </div>
-                  <p className="mt-2 text-xs text-blue-800">
-                    Capacity cannot be reduced below the active-entry count. Waitlisted dogs are
-                    not promoted automatically when capacity changes.
-                  </p>
-                </CardContent>
-              </Card>
-            )}
-            {selectedClass && (
-              <Card className="border-yellow-300 bg-yellow-50">
-                <CardHeader>
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <CardTitle className="flex items-center gap-2 text-yellow-900">
-                        <Clock className="h-5 w-5" />
-                        Round Waitlist ({waitlistedEntries.length})
-                      </CardTitle>
-                      <CardDescription>
-                        Ordered by entry time. Any dog may be selected for promotion when priority is justified.
-                      </CardDescription>
-                    </div>
-                    <Badge variant="outline" className="bg-white text-yellow-900">
-                      Capacity: {classEntries.length}/{selectedClass.max_entries || 'Unlimited'}
-                    </Badge>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {waitlistedEntries.length === 0 ? (
-                    <p className="text-sm text-yellow-800">No dogs are waitlisted for this round.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {waitlistedEntries.map((entry, index) => (
-                        <div key={entry.id} className="flex flex-col gap-3 rounded-lg border border-yellow-300 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <div className="font-semibold text-gray-900">
-                              #{index + 1} {entry.entries.handler_name} • {entry.entries.dog_call_name}
-                            </div>
-                            <div className="text-sm text-gray-600">
-                              {entry.entries.cwags_number} • Waitlisted {new Date(entry.created_at || entry.submitted_at || Date.now()).toLocaleString('en-CA')}
-                            </div>
-                          </div>
-                          <Button
-                            onClick={() => promoteWaitlistedSelection(entry, index)}
-                            disabled={promotingSelectionId === entry.id}
-                            className="bg-yellow-700 hover:bg-yellow-800"
-                          >
-                            {promotingSelectionId === entry.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ArrowUpCircle className="mr-2 h-4 w-4" />}
-                            Promote Selected Dog
-                          </Button>
+              {selectedClass && (
+                <Card className="border-blue-200 bg-blue-50">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-blue-900">
+                      <Settings className="h-5 w-5" />
+                      Round Capacity
+                    </CardTitle>
+                    <CardDescription>
+                      {selectedClass.class_name}, Round {selectedClass.round_number}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid gap-4 md:grid-cols-3">
+                      <div className="rounded-lg border border-blue-200 bg-white p-4">
+                        <div className="text-sm text-gray-600">Current capacity</div>
+                        <div className="text-2xl font-bold text-blue-900">
+                          {capacityMetrics?.maxEntries || selectedClass.max_entries || 'Unlimited'}
                         </div>
-                      ))}
+                      </div>
+                      <div className="rounded-lg border border-blue-200 bg-white p-4">
+                        <div className="text-sm text-gray-600">Active entries</div>
+                        <div className="text-2xl font-bold text-blue-900">
+                          {capacityMetrics?.activeEntries ?? classEntries.length}
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-blue-200 bg-white p-4">
+                        <div className="text-sm text-gray-600">Waitlisted</div>
+                        <div className="text-2xl font-bold text-yellow-700">
+                          {capacityMetrics?.waitlistedEntries ?? waitlistedEntries.length}
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </CardContent>
-              </Card>
-            )}
-
+                    <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <div className="flex-1">
+                        <Label htmlFor="round-capacity">Set capacity</Label>
+                        <Input
+                          id="round-capacity"
+                          type="number"
+                          min={Math.max(1, capacityMetrics?.activeEntries ?? classEntries.length)}
+                          step={1}
+                          value={capacityDraft}
+                          onChange={(event) => setCapacityDraft(event.target.value)}
+                          disabled={savingCapacity}
+                        />
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={savingCapacity}
+                        onClick={() =>
+                          updateRoundCapacity(
+                            Number(capacityMetrics?.maxEntries || selectedClass.max_entries || 0) +
+                              1
+                          )
+                        }
+                      >
+                        Increase by 1
+                      </Button>
+                      <Button
+                        type="button"
+                        disabled={savingCapacity || !capacityDraft}
+                        onClick={() => updateRoundCapacity(Number(capacityDraft))}
+                      >
+                        {savingCapacity ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                        Set Capacity
+                      </Button>
+                    </div>
+                    <p className="mt-2 text-xs text-blue-800">
+                      Capacity cannot be reduced below the active-entry count. Waitlisted dogs are
+                      not promoted automatically when capacity changes.
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
+              {selectedClass && (
+                <Card className="border-yellow-300 bg-yellow-50">
+                  <CardHeader>
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <CardTitle className="flex items-center gap-2 text-yellow-900">
+                          <Clock className="h-5 w-5" />
+                          Round Waitlist ({waitlistedEntries.length})
+                        </CardTitle>
+                        <CardDescription>
+                          Ordered by entry time. Any dog may be selected for promotion when priority
+                          is justified.
+                        </CardDescription>
+                      </div>
+                      <Badge variant="outline" className="bg-white text-yellow-900">
+                        Capacity: {classEntries.length}/{selectedClass.max_entries || 'Unlimited'}
+                      </Badge>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    {waitlistedEntries.length === 0 ? (
+                      <p className="text-sm text-yellow-800">
+                        No dogs are waitlisted for this round.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {waitlistedEntries.map((entry, index) => (
+                          <div
+                            key={entry.id}
+                            className="flex flex-col gap-3 rounded-lg border border-yellow-300 bg-white p-4 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div>
+                              <div className="font-semibold text-gray-900">
+                                #{index + 1} {entry.entries.handler_name} •{' '}
+                                {entry.entries.dog_call_name}
+                              </div>
+                              <div className="text-sm text-gray-600">
+                                {entry.entries.cwags_number} • Waitlisted{' '}
+                                {new Date(
+                                  entry.created_at || entry.submitted_at || Date.now()
+                                ).toLocaleString('en-CA')}
+                              </div>
+                            </div>
+                            <Button
+                              onClick={() => promoteWaitlistedSelection(entry, index)}
+                              disabled={promotingSelectionId === entry.id}
+                              className="bg-yellow-700 hover:bg-yellow-800"
+                            >
+                              {promotingSelectionId === entry.id ? (
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                              ) : (
+                                <ArrowUpCircle className="mr-2 h-4 w-4" />
+                              )}
+                              Promote Selected Dog
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
             </TabsContent>
 
             <TabsContent value="scoring" className="space-y-6">
@@ -4124,10 +4269,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 selectedClass={selectedClass}
                 trial={trial}
                 availableRounds={trialClasses}
-                onAddDayOfEntry={(roundNumber) => {
-                  setSelectedRound(roundNumber);
-                  setShowAddEntryModal(true);
-                }}
+                onAddDayOfEntry={openDayOfEntryModal}
               />
             </TabsContent>
           </Tabs>
@@ -4185,12 +4327,12 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   </div>
                   <div className="text-sm text-gray-600">Missing Scores</div>
                 </div>
-                </div>
-                <p className="mt-4 text-xs text-gray-500">
-                  Keyboard: focus a dog card, then press C to check in, N for no-show, S to
-                  scratch, or ↑/↓ to adjust running order.
-                </p>
-              </CardContent>
+              </div>
+              <p className="mt-4 text-xs text-gray-500">
+                Keyboard: focus a dog card, then press C to check in, N for no-show, S to scratch,
+                or ↑/↓ to adjust running order.
+              </p>
+            </CardContent>
           </Card>
         )}
       </div>
@@ -4202,7 +4344,8 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
             <div className="flex items-center justify-between mb-4">
               <div>
                 <h3 className="text-lg font-semibold">
-                  Add New Entry to {selectedClass?.class_name}
+                  {isDayOfEntryMode ? 'Add Day-of Entry' : 'Add New Entry'} to{' '}
+                  {selectedClass?.class_name}
                 </h3>
                 {selectedClass?.class_type === 'games' && selectedClass?.games_subclass && (
                   <p className="text-sm text-purple-600 mt-1">
@@ -4210,7 +4353,15 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   </p>
                 )}
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setShowAddEntryModal(false)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setShowAddEntryModal(false);
+                  setIsDayOfEntryMode(false);
+                  setDayOfEntryRoundIds([]);
+                }}
+              >
                 <X className="h-4 w-4" />
               </Button>
             </div>
@@ -4240,7 +4391,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   Enter C-WAGS number to auto-fill handler and dog name
                 </p>
               </div>
-              {/* Round selection */}
+              {/* Normal entry uses one round; on-site entries can be added to any
+                  combination of this class's rounds on the selected day. */}
+              {!isDayOfEntryMode ? (
               <div>
                 <Label htmlFor="round_selection">Select Round *</Label>
                 <select
@@ -4277,6 +4430,34 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   Choose which round to add this entry to
                 </p>
               </div>
+              ) : (
+                <div>
+                  <Label>Rounds for this class today *</Label>
+                  <p className="mt-1 text-xs text-gray-500">
+                    The current round is selected. Check every round completed by this dog today.
+                    Day-of entries are added directly to the running order; capacity is not checked.
+                  </p>
+                  <div className="mt-2 space-y-2 rounded-md border border-gray-300 bg-white p-3">
+                    {dayOfEntryRoundOptions.map((round) => (
+                      <label key={round.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={dayOfEntryRoundIds.includes(round.id)}
+                          onChange={(event) =>
+                            setDayOfEntryRoundIds((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, round.id])]
+                                : current.filter((id) => id !== round.id)
+                            )
+                          }
+                        />
+                        Round {round.round_number || 1}
+                        {round.judge_name ? ` — ${round.judge_name}` : ''}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div>
                 <Label htmlFor="handler_name">Handler Name *</Label>
                 <Input
@@ -4386,18 +4567,21 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   });
                   setSelectedRound(1);
                   setSelectedGamesSubclass(null);
+                  setIsDayOfEntryMode(false);
+                  setDayOfEntryRoundIds([]);
                 }}
                 disabled={saving}
               >
                 Cancel
               </Button>
               <Button
-                onClick={addNewEntry}
+                onClick={isDayOfEntryMode ? addDayOfEntry : addNewEntry}
                 disabled={
                   saving ||
                   !newEntryData.handler_name ||
                   !newEntryData.dog_call_name ||
                   !newEntryData.cwags_number ||
+                  (isDayOfEntryMode && dayOfEntryRoundIds.length === 0) ||
                   (selectedClass?.class_type?.toLowerCase() === 'games' &&
                     !selectedGamesSubclass) ||
                   (['rally', 'obedience', 'games'].includes(
@@ -4411,7 +4595,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 ) : (
                   <Users className="h-4 w-4 mr-2" />
                 )}
-                Add Entry
+                {isDayOfEntryMode ? 'Add Day-of Entry' : 'Add Entry'}
               </Button>
             </div>
           </div>
@@ -4580,9 +4764,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                     </Button>
                   </div>
                   <p className="mt-2 text-xs text-gray-600">
-                    Only Scent score sheets can use two rounds per sheet. Rally and Obedience
-                    export as one round and one participant per sheet in the saved running order.
-                    Games score sheets are not produced by this program.
+                    Only Scent score sheets can use two rounds per sheet. Rally and Obedience export
+                    as one round and one participant per sheet in the saved running order. Games
+                    score sheets are not produced by this program.
                   </p>
                 </div>
               )}
@@ -4615,72 +4799,113 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 </Button>
               ))}
 
-              {exportType === 'score-sheets' && selectedPrintDay && (() => {
-                const rallyRounds = trialClasses.filter((round) => {
-                  if (round.trial_day_id !== selectedPrintDay) return false;
-                  const type = round.class_type.toLowerCase();
-                  const name = round.class_name.toLowerCase();
-                  return type === 'rally' || type === 'zoom' || name.includes('rally') || name.includes('zoom');
-                });
-                return (
-                  <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                    {rallyRounds.length > 0 && (
-                      <>
-                        <div>
-                          <p className="text-sm font-semibold text-gray-900">Optional Rally course maps</p>
-                          <p className="text-xs text-gray-600">
-                            Upload a PDF, PNG, or JPG for each round.
-                          </p>
-                          <div
-                            role="alert"
-                            className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"
-                          >
-                            Temporary browser-only selection: the map is not permanently saved to
-                            this computer, the trial, or the database. It is discarded after export
-                            and will also disappear if you refresh or close this page.
-                          </div>
-                        </div>
-                        {rallyRounds.map((round) => (
-                          <div key={round.id} className="rounded-md border border-blue-200 bg-white p-2">
-                            <Label htmlFor={`rally-map-${round.id}`} className="text-xs">
-                              {round.class_name} - Round {round.round_number || 1}
-                            </Label>
-                            <Input
-                              id={`rally-map-${round.id}`}
-                              className="mt-1 bg-white text-xs"
-                              type="file"
-                              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0] || null;
-                                if (file && file.size > 15 * 1024 * 1024) {
-                                  alert('Course map files must be 15 MB or smaller.');
-                                  event.target.value = '';
-                                  return;
-                                }
-                                setRallyCourseMapFiles((files) => ({ ...files, [round.id]: file }));
+              {exportType === 'score-sheets' &&
+                selectedPrintDay &&
+                (() => {
+                  const rallyRounds = trialClasses.filter((round) => {
+                    if (round.trial_day_id !== selectedPrintDay) return false;
+                    const type = round.class_type.toLowerCase();
+                    const name = round.class_name.toLowerCase();
+                    return (
+                      type === 'rally' ||
+                      type === 'zoom' ||
+                      name.includes('rally') ||
+                      name.includes('zoom')
+                    );
+                  });
+                  return (
+                    <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                      {missingObediencePlans.length > 0 && (
+                        <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+                          <AlertCircle className="h-4 w-4" />
+                          <AlertDescription>
+                            <p className="font-semibold">
+                              Finalize the Obedience Class Plan before printing official score sheets.
+                            </p>
+                            <p className="mt-1 text-xs">
+                              Required: {missingObediencePlans.join('; ')}.
+                            </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="mt-3"
+                              onClick={() => {
+                                setShowDaySelector(false);
+                                router.push(`/dashboard/trials/${trialId}/obedience-plans`);
                               }}
-                            />
-                            {rallyCourseMapFiles[round.id] && (
-                              <p className="mt-1 text-xs text-green-700">
-                                Included: {rallyCourseMapFiles[round.id]?.name}
-                              </p>
-                            )}
+                            >
+                              Open Obedience Class Plans
+                            </Button>
+                          </AlertDescription>
+                        </Alert>
+                      )}
+                      {rallyRounds.length > 0 && (
+                        <>
+                          <div>
+                            <p className="text-sm font-semibold text-gray-900">
+                              Optional Rally course maps
+                            </p>
+                            <p className="text-xs text-gray-600">
+                              Upload a PDF, PNG, or JPG for each round.
+                            </p>
+                            <div
+                              role="alert"
+                              className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900"
+                            >
+                              Temporary browser-only selection: the map is not permanently saved to
+                              this computer, the trial, or the database. It is discarded after
+                              export and will also disappear if you refresh or close this page.
+                            </div>
                           </div>
-                        ))}
-                      </>
-                    )}
-                    <Button
-                      type="button"
-                      className="w-full"
-                      disabled={isExportProcessing && !showDaySelector}
-                      onClick={() => exportScoreSheetsForDay(selectedPrintDay, scoreSheetExportLayout)}
-                    >
-                      <Download className="mr-2 h-4 w-4" />
-                      Export Selected Day Score Sheets
-                    </Button>
-                  </div>
-                );
-              })()}
+                          {rallyRounds.map((round) => (
+                            <div
+                              key={round.id}
+                              className="rounded-md border border-blue-200 bg-white p-2"
+                            >
+                              <Label htmlFor={`rally-map-${round.id}`} className="text-xs">
+                                {round.class_name} - Round {round.round_number || 1}
+                              </Label>
+                              <Input
+                                id={`rally-map-${round.id}`}
+                                className="mt-1 bg-white text-xs"
+                                type="file"
+                                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                                onChange={(event) => {
+                                  const file = event.target.files?.[0] || null;
+                                  if (file && file.size > 15 * 1024 * 1024) {
+                                    alert('Course map files must be 15 MB or smaller.');
+                                    event.target.value = '';
+                                    return;
+                                  }
+                                  setRallyCourseMapFiles((files) => ({
+                                    ...files,
+                                    [round.id]: file,
+                                  }));
+                                }}
+                              />
+                              {rallyCourseMapFiles[round.id] && (
+                                <p className="mt-1 text-xs text-green-700">
+                                  Included: {rallyCourseMapFiles[round.id]?.name}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </>
+                      )}
+                      <Button
+                        type="button"
+                        className="w-full"
+                        disabled={isExportProcessing && !showDaySelector}
+                        onClick={() =>
+                          exportScoreSheetsForDay(selectedPrintDay, scoreSheetExportLayout)
+                        }
+                      >
+                        <Download className="mr-2 h-4 w-4" />
+                        Export Selected Day Score Sheets
+                      </Button>
+                    </div>
+                  );
+                })()}
             </div>
 
             <div className="flex justify-end mt-4">
@@ -4720,7 +4945,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   );
                   setBetaAssignments((assignments) =>
                     Object.fromEntries(
-                      Object.entries(assignments).map(([roundId, ring]) => [roundId, Math.min(ring, count - 1)])
+                      Object.entries(assignments).map(([roundId, ring]) => [
+                        roundId,
+                        Math.min(ring, count - 1),
+                      ])
                     )
                   );
                 }}
@@ -4751,7 +4979,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
               {trialClasses
                 .filter((round) => round.trial_day_id === betaDayId)
                 .map((round) => (
-                  <div key={round.id} className="flex flex-col gap-2 rounded border p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div
+                    key={round.id}
+                    className="flex flex-col gap-2 rounded border p-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
                     <span className="font-medium">
                       {round.class_name} — Round {round.round_number || 1}
                     </span>
@@ -4776,7 +5007,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
             </div>
 
             <div className="mt-6 flex justify-end gap-3">
-              <Button variant="outline" onClick={() => setShowBetaSetup(false)}>Cancel</Button>
+              <Button variant="outline" onClick={() => setShowBetaSetup(false)}>
+                Cancel
+              </Button>
               <Button onClick={exportBetaRunningOrder} disabled={isExportProcessing}>
                 <FileDown className="mr-2 h-4 w-4" />
                 Export Workbook

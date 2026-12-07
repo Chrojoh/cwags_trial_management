@@ -170,7 +170,7 @@ function CreateRoundsPageContent() {
         return;
       }
 
-      const days = daysResult.data || [];
+      const days: TrialDay[] = daysResult.data || [];
       setTrialDays(days);
 
       // NEW: Set default selected day to first day
@@ -179,9 +179,20 @@ function CreateRoundsPageContent() {
       }
 
       const allClasses: TrialClass[] = [];
-      for (const day of days) {
+      const dayClassResults = await Promise.all(
+        days.map(async (day) => {
+          try {
+            return { day, result: await simpleTrialOperations.getTrialClasses(day.id) };
+          } catch (error) {
+            console.error(`Error loading classes for day ${day.id}:`, error);
+            return { day, result: null };
+          }
+        })
+      );
+
+      for (const { day, result: dayClassesResult } of dayClassResults) {
         try {
-          const dayClassesResult = await simpleTrialOperations.getTrialClasses(day.id);
+          if (!dayClassesResult) continue;
           if (dayClassesResult.success && dayClassesResult.data) {
             const dayClasses = dayClassesResult.data.map((cls: any) => ({
               id: cls.id,
@@ -229,8 +240,13 @@ function CreateRoundsPageContent() {
       }
 
       const roundsData: { [classId: string]: RoundData[] } = {};
-      for (const cls of allClasses) {
-        const roundsResult = await simpleTrialOperations.getTrialRounds(cls.id);
+      const classRoundResults = await Promise.all(
+        allClasses.map(async (cls) => ({
+          cls,
+          result: await simpleTrialOperations.getTrialRounds(cls.id),
+        }))
+      );
+      for (const { cls, result: roundsResult } of classRoundResults) {
         if (roundsResult.success && roundsResult.data && roundsResult.data.length > 0) {
           const loaded: RoundData[] = roundsResult.data.map((round: any) => ({
             id: round.id,

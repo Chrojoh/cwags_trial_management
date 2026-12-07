@@ -265,6 +265,12 @@ export const financialOperations = {
           (s: any) => String(s.entry_status || '').toLowerCase() === 'waitlisted'
         ).length;
         const calculatedOwed = calculateSelectionFees(selections);
+        // A stored zero can be a valid 100% pricing discount.  Only derive a
+        // legacy value from selections when amount_owed is actually missing.
+        const effectiveAmountOwed =
+          entry.amount_owed === null || entry.amount_owed === undefined
+            ? calculatedOwed
+            : Number(entry.amount_owed);
         const awaitingAcceptance = entry.entry_status === 'submitted';
 
         // Track accepted waived runs separately so financial reporting can apply
@@ -272,7 +278,7 @@ export const financialOperations = {
         if (awaitingAcceptance) {
           ownerGroups[ownerId].quoted_regular_runs += regularRuns;
           ownerGroups[ownerId].quoted_feo_runs += feoRuns;
-          if (!entry.fees_waived) ownerGroups[ownerId].quoted_fee += calculatedOwed;
+          if (!entry.fees_waived) ownerGroups[ownerId].quoted_fee += effectiveAmountOwed;
         } else if (entry.fees_waived) {
           ownerGroups[ownerId].waived_regular_runs += regularRuns;
           ownerGroups[ownerId].waived_feo_runs += feoRuns;
@@ -292,8 +298,8 @@ export const financialOperations = {
           regular_runs: regularRuns,
           feo_runs: feoRuns,
           waitlisted_runs: waitlistedRuns,
-          amount_owed: entry.fees_waived ? 0 : Number(entry.amount_owed || calculatedOwed),
-          quoted_fee: awaitingAcceptance && !entry.fees_waived ? calculatedOwed : 0,
+          amount_owed: entry.fees_waived ? 0 : effectiveAmountOwed,
+          quoted_fee: awaitingAcceptance && !entry.fees_waived ? effectiveAmountOwed : 0,
           fees_waived: Boolean(entry.fees_waived),
           waiver_reason: entry.waiver_reason,
           is_judge_volunteer: Boolean(entry.is_judge_volunteer),
@@ -302,8 +308,6 @@ export const financialOperations = {
         ownerGroups[ownerId].entry_ids.push(entry.id);
 
         // Sum up fees
-        const storedOwed = Number(entry.amount_owed || 0);
-        const effectiveAmountOwed = storedOwed > 0 ? storedOwed : calculatedOwed;
         if (!awaitingAcceptance && entry.fees_waived) {
           ownerGroups[ownerId].waived_amount += calculatedOwed;
         }

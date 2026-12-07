@@ -634,6 +634,64 @@ export async function POST(
       .eq('id', entryId);
     if (totalError) throw totalError;
 
+    // A seminar belongs to the handler, not an individual dog. The database
+    // function recalculates the handler's combined regular-run eligibility and
+    // applies the single fee/discount to the earliest entry for that handler.
+    const handlerKey = /^\d{2}-\d{4}-\d{2}$/.test(cwagsNumber) ? cwagsNumber.slice(0, 7) : handlerEmail.toLowerCase();
+    let seminar: any = null;
+    if (body.seminar_requested === true) {
+      const { data, error } = await db.rpc('reconcile_trial_seminar_registration', {
+        p_trial_id: trialId, p_cwags_number: cwagsNumber, p_handler_name: handlerName,
+        p_handler_email: handlerEmail, p_handler_phone: handlerPhone, p_wants_seminar: true,
+      });
+      if (error) {
+        if (error.code === '42883') return NextResponse.json({ error: 'Seminar checkout is not installed yet. Please ask the trial secretary to install the seminar migration.' }, { status: 409 });
+        throw error;
+      }
+      seminar = data;
+      const { data: seat, error: seatError } = await db.rpc('set_cwags_seminar_seat', {
+        p_trial_id: trialId, p_handler_key: handlerKey, p_seat_type: body.seminar_seat_type === 'audit' ? 'audit' : 'handler',
+      });
+      if (seatError) {
+        if (seatError.code === '42883') return NextResponse.json({ error: 'The C-WAGS seminar seat-choice migration is not installed yet.' }, { status: 409 });
+        throw seatError;
+      }
+      seminar = { ...seminar, ...seat };
+    }
+
+    // Variable deals are optional until their migration is installed. When they
+    // are present, pricing is recalculated on the server from the saved rows,
+    // never from values supplied by the browser.
+    let finalTotalFee = totalFee;
+    let confirmedPricing: {
+      variableDiscount: number;
+      appliedDeals: unknown[];
+      seminarFee: number;
+      seminarDiscount: number;
+    } | null = null;
+    const { error: pricingError } = await db.rpc('recalculate_handler_variable_pricing', {
+      p_trial_id: trialId,
+      p_handler_key: handlerKey,
+    });
+    if (pricingError && pricingError.code !== '42883') throw pricingError;
+    if (!pricingError) {
+      const { data: refreshedEntry, error: refreshedEntryError } = await db
+        .from('entries')
+        .select('total_fee,variable_discount,applied_pricing_deals,seminar_fee,seminar_discount')
+        .eq('id', entryId)
+        .single();
+      if (refreshedEntryError) throw refreshedEntryError;
+      finalTotalFee = Number(refreshedEntry?.total_fee || 0);
+      confirmedPricing = {
+        variableDiscount: Number(refreshedEntry?.variable_discount || 0),
+        appliedDeals: Array.isArray(refreshedEntry?.applied_pricing_deals)
+          ? refreshedEntry.applied_pricing_deals
+          : [],
+        seminarFee: Number(refreshedEntry?.seminar_fee || 0),
+        seminarDiscount: Number(refreshedEntry?.seminar_discount || 0),
+      };
+    }
+
     const classes = mapSnapshotClasses(finalSelections || []);
     const snapshot = {
       handler_name: handlerName,
@@ -642,7 +700,7 @@ export async function POST(
       handler_email: entryValues.handler_email,
       handler_phone: entryValues.handler_phone,
       emergency_contact: entryValues.emergency_contact,
-      total_fee: totalFee,
+      total_fee: finalTotalFee,
       class_count: classes.length,
       classes,
     };
@@ -655,7 +713,7 @@ export async function POST(
         user_name: handlerName,
       });
     } else if (
-      Number(beforeSnapshot.total_fee) !== totalFee ||
+      Number(beforeSnapshot.total_fee) !== finalTotalFee ||
       Number(beforeSnapshot.class_count) !== classes.length ||
       snapshotClassSignature(beforeSnapshot.classes as any[]) !== snapshotClassSignature(classes)
     ) {
@@ -678,13 +736,15 @@ export async function POST(
       success: true,
       entryId,
       isNew,
-      totalFee,
+      totalFee: finalTotalFee,
       conflicts,
       waitlistedRoundIds: [...conflictIds],
       authoritativeHandlerName: handlerName,
       authoritativeDogCallName: dogCallName,
       cwagsNumber,
       registrationPending: pendingRegistration,
+      seminar,
+      pricing: confirmedPricing,
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'INVALID_JUMP_HEIGHT') {

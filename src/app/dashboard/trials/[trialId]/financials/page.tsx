@@ -254,14 +254,17 @@ export default function TrialFinancialsPage() {
       setSaving(true);
       setError(null);
 
-      for (const expense of expenses) {
-        if (!expense.amount && !expense.description && !expense.paid_to) continue;
-
-        const result = await financialOperations.saveExpense(expense);
-        if (!result.success) {
-          throw new Error(`Failed to save ${expense.expense_category}`);
-        }
-      }
+      const expensesToSave = expenses.filter(
+        (expense) => expense.amount || expense.description || expense.paid_to
+      );
+      const results = await Promise.all(
+        expensesToSave.map(async (expense) => ({
+          expense,
+          result: await financialOperations.saveExpense(expense),
+        }))
+      );
+      const failed = results.find(({ result }) => !result.success);
+      if (failed) throw new Error(`Failed to save ${failed.expense.expense_category}`);
 
       alert('Expenses saved successfully!');
       await loadData();

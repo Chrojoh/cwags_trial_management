@@ -165,10 +165,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     collaborators: Link2,
     application: ClipboardCheck,
     premium: FileSignature,
+    seminar: Calendar,
     'copy-entry-link': Copy,
     entries: Users,
     'time-calculator': Clock,
     financials: DollarSign,
+    'pricing-deals': DollarSign,
     'close-to-titles': Trophy,
     'obedience-plans': ListOrdered,
     'live-event': PlayCircle,
@@ -275,7 +277,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <div className="ml-4 mt-1 space-y-1 border-l-2 border-gray-200 pl-2">
                           {trialMenuItems(trial)
                             .filter((item) =>
-                              hasTrialPermission(effectiveRoleForTrial(trial), item.permission)
+                              hasTrialPermission(effectiveRoleForTrial(trial), item.permission) &&
+                              (!item.administratorOnly || user?.role === 'administrator')
                             )
                             .map((item) => {
                               const Icon = item.icon;

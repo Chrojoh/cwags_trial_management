@@ -10,10 +10,12 @@ test('trial workflow follows the secretary lifecycle from setup through audit', 
       'collaborators',
       'application',
       'premium',
+      'seminar',
       'copy-entry-link',
       'entries',
       'time-calculator',
       'financials',
+      'pricing-deals',
       'close-to-titles',
       'obedience-plans',
       'live-event',
@@ -23,6 +25,11 @@ test('trial workflow follows the secretary lifecycle from setup through audit', 
       'journal',
     ]
   );
+});
+
+test('seminar and pricing configuration remain administrator-only during testing', () => {
+  assert.equal(TRIAL_WORKFLOW.find((item) => item.key === 'seminar')?.administratorOnly, true);
+  assert.equal(TRIAL_WORKFLOW.find((item) => item.key === 'pricing-deals')?.administratorOnly, true);
 });
 
 test('workflow routes resolve consistently for every navigation surface', () => {

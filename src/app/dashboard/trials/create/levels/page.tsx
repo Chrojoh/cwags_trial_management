@@ -157,9 +157,20 @@ function TrialLevelsPageContent() {
 
     console.log('Using default fees:', { defaultEntryFee, defaultFeoPrice });
 
-    for (const day of days) {
+    const dayClassResults = await Promise.all(
+      days.map(async (day) => {
+        try {
+          return { day, result: await simpleTrialOperations.getTrialClasses(day.id) };
+        } catch (error) {
+          console.error(`Error loading classes for day ${day.id}:`, error);
+          return { day, result: null };
+        }
+      })
+    );
+
+    for (const { day, result: classesResult } of dayClassResults) {
       try {
-        const classesResult = await simpleTrialOperations.getTrialClasses(day.id);
+        if (!classesResult) continue;
 
         if (classesResult.success && classesResult.data) {
           const existingClasses: ExistingClass[] = classesResult.data;

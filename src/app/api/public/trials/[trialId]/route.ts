@@ -33,6 +33,38 @@ async function addAvailability(rounds: any[]) {
   })
 }
 
+async function addPublicSeminar(trialId: string, payload: any) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return payload
+  const { data, error } = await getServiceRoleClient().from('trial_seminars')
+    .select('id,is_enabled,is_open,title,description,instructor_name,location,starts_at,ends_at,handler_capacity,audit_capacity,handler_fee,audit_fee,allow_guest_handlers,allow_guest_auditors,required_regular_runs,trial_discount')
+    .eq('trial_id', trialId).maybeSingle()
+  if (error?.code === '42P01') return payload
+  if (error) throw error
+  if (!data?.is_enabled) return { ...payload, seminar: null }
+  const service = getServiceRoleClient(); const [{ count: handlers }, { count: auditors }] = await Promise.all([
+    service.from('trial_seminar_registrations').select('id', { count: 'exact', head: true }).eq('seminar_id', data.id).eq('seat_type','handler').eq('status', 'registered'),
+    service.from('trial_seminar_registrations').select('id', { count: 'exact', head: true }).eq('seminar_id', data.id).eq('seat_type','audit').eq('status', 'registered'),
+  ])
+  return { ...payload, seminar: { ...data, handler_spots_remaining: data.handler_capacity == null ? null : Math.max(0, Number(data.handler_capacity) - (handlers || 0)), audit_spots_remaining: data.audit_capacity == null ? null : Math.max(0, Number(data.audit_capacity) - (auditors || 0)) } }
+}
+
+// Pricing descriptions are deliberately public: a competitor needs to know
+// which advertised offer they may qualify for. Server-side checkout remains
+// the authority for every final calculation.
+async function addPublicPricingDeals(trialId: string, payload: any) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return { ...payload, pricing_deals: [] }
+  const { data, error } = await getServiceRoleClient()
+    .from('trial_pricing_deals')
+    .select('id,name,applies_to,reward_type,reward_value,qualification_type,required_count,class_ids,day_numbers,deadline_at,count_feo,allow_stacking,priority')
+    .eq('trial_id', trialId)
+    .eq('is_enabled', true)
+    .order('priority', { ascending: false })
+    .order('created_at', { ascending: true })
+  if (error?.code === '42P01') return { ...payload, pricing_deals: [] }
+  if (error) throw error
+  return { ...payload, pricing_deals: data || [] }
+}
+
 // This endpoint is PUBLIC - no authentication required
 export async function GET(
   request: NextRequest,
@@ -64,7 +96,7 @@ export async function GET(
           payload.trial.entry_status = getEffectiveEntryStatus(payload.trial)
         }
         payload.rounds = await addAvailability(payload.rounds || [])
-        return NextResponse.json(payload)
+        return NextResponse.json(await addPublicPricingDeals(trialId, await addPublicSeminar(trialId, payload)))
       }
 
       // Temporary compatibility path while the additive RPC migration is being
@@ -131,11 +163,11 @@ export async function GET(
       waiver_text: trial.waiver_text,
     }
 
-    return NextResponse.json({
+    return NextResponse.json(await addPublicPricingDeals(trialId, await addPublicSeminar(trialId, {
       trial: { ...publicTrial, entry_status: getEffectiveEntryStatus(publicTrial) },
       rounds: await addAvailability(sortedRounds),
       staff_edit_authorized: staffEdit,
-    })
+    })))
   } catch (error) {
     console.error('Public trial API error:', error)
     return NextResponse.json({ error: 'Failed to load trial' }, { status: 500 })

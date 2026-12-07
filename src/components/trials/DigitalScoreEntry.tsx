@@ -22,7 +22,7 @@ interface ScoreEntryPageProps {
   selectedClass: any;
   trial: any;
   availableRounds?: any[];
-  onAddDayOfEntry?: (roundNumber: number) => void;
+  onAddDayOfEntry?: () => void;
 }
 
 interface EntryScore {
@@ -69,7 +69,7 @@ function displayToSeconds(display: string): string {
   const parts = display.split(':');
   const mins = parseFloat(parts[0]) || 0;
   const secs = parseFloat(parts[1]) || 0;
-  return String((mins * 60) + secs);
+  return String(mins * 60 + secs);
 }
 
 export default function DigitalScoreEntry({
@@ -134,8 +134,12 @@ export default function DigitalScoreEntry({
 
     return [...teams.entries()]
       .sort(([, left], [, right]) => {
-        const leftPosition = Math.min(...left.map((entry) => entry.runningOrder || Number.MAX_SAFE_INTEGER));
-        const rightPosition = Math.min(...right.map((entry) => entry.runningOrder || Number.MAX_SAFE_INTEGER));
+        const leftPosition = Math.min(
+          ...left.map((entry) => entry.runningOrder || Number.MAX_SAFE_INTEGER)
+        );
+        const rightPosition = Math.min(
+          ...right.map((entry) => entry.runningOrder || Number.MAX_SAFE_INTEGER)
+        );
         return leftPosition - rightPosition || left[0].dogName.localeCompare(right[0].dogName);
       })
       .flatMap(([identity, teamEntries]) =>
@@ -179,9 +183,9 @@ export default function DigitalScoreEntry({
           passFail: entry.pass_fail,
           numericalScore: entry.numerical_score,
           tieBreakValue: entry.time_seconds ? displayToSeconds(entry.time_seconds) : null,
-        })),
+        }))
       ),
-    [displayedEntries],
+    [displayedEntries]
   );
 
   useEffect(() => {
@@ -252,7 +256,9 @@ export default function DigitalScoreEntry({
             const roundMatches =
               selection.trial_round_id === round.id || selection.trial_round_id === baseRoundId;
             const subclassMatches =
-              round.class_type !== 'games' || !targetSubclass || selection.games_subclass === targetSubclass;
+              round.class_type !== 'games' ||
+              !targetSubclass ||
+              selection.games_subclass === targetSubclass;
             return roundMatches && subclassMatches;
           });
 
@@ -397,8 +403,14 @@ export default function DigitalScoreEntry({
         if (entry.entry_type === 'feo' || isAbsentSelection(entry.entry_status)) return true;
         if (scoreSheetType === 'scent') {
           return Boolean(
-            entry.scent1 || entry.scent2 || entry.scent3 || entry.scent4 ||
-            entry.fault1 || entry.fault2 || entry.time_seconds || entry.pass_fail
+            entry.scent1 ||
+            entry.scent2 ||
+            entry.scent3 ||
+            entry.scent4 ||
+            entry.fault1 ||
+            entry.fault2 ||
+            entry.time_seconds ||
+            entry.pass_fail
           );
         }
         if (scoreSheetType === 'rally_obedience') {
@@ -419,7 +431,7 @@ export default function DigitalScoreEntry({
             placement: entry.manual_placement,
             entryType: entry.entry_type,
             division: entry.division,
-          })),
+          }))
         );
         if (placementError) {
           alert(placementError);
@@ -427,6 +439,11 @@ export default function DigitalScoreEntry({
         }
       }
 
+      const scoreUpdates: Array<{
+        entry_selection_id: string;
+        trial_round_id: string;
+        scoreData: Record<string, unknown>;
+      }> = [];
       for (const entry of entriesToSave) {
         let scoreData: any = {};
 
@@ -464,9 +481,7 @@ export default function DigitalScoreEntry({
           }
           scoreData = {
             pass_fail: passFail,
-            numerical_score: entry.manual_placement
-              ? Number(entry.manual_placement)
-              : null,
+            numerical_score: entry.manual_placement ? Number(entry.manual_placement) : null,
           };
         }
 
@@ -482,16 +497,15 @@ export default function DigitalScoreEntry({
           }
         }
 
-        const result = await simpleTrialOperations.upsertScore({
+        scoreUpdates.push({
           entry_selection_id: entry.id,
           trial_round_id: roundIdForScore,
-          ...scoreData,
+          scoreData,
         });
-
-        if (!result.success) {
-          console.error('❌ Failed to save score for', entry.dogName);
-        }
       }
+
+      const result = await simpleTrialOperations.bulkUpdateScores(scoreUpdates);
+      if (!result.success) throw new Error(String(result.error || 'Scores could not be saved.'));
 
       setSaved(true);
       const savedRoundNumbers = [...new Set(entriesToSave.map((entry) => entry.roundNumber))]
@@ -504,11 +518,10 @@ export default function DigitalScoreEntry({
           } ${savedRoundNumbers}.`
       );
 
-      await loadEntries();
-
-      // Trigger reload of parent component
       if (window.dispatchEvent) {
-        window.dispatchEvent(new CustomEvent('scoresUpdated'));
+        window.dispatchEvent(
+          new CustomEvent('scoresUpdated', { detail: { scores: result.data || [] } })
+        );
       }
     } catch (error) {
       console.error('Error saving scores:', error);
@@ -626,43 +639,53 @@ export default function DigitalScoreEntry({
                     </Button>
                   </div>
                   <p className="mt-2 text-xs text-gray-600">
-                    Choose the same layout that was printed. Switching layouts does not change saved scores.
+                    Choose the same layout that was printed. Switching layouts does not change saved
+                    scores.
                   </p>
                 </div>
               )}
               <div className="border-2 border-gray-900 bg-white p-4 text-gray-950 shadow-sm print:shadow-none">
-              <div className="grid gap-3 border-b-2 border-gray-900 pb-3 md:grid-cols-[1fr_auto] md:items-start">
-                <div>
-                  <div className="text-2xl font-black uppercase tracking-wide">
-                    {scoreSheetType === 'scent'
-                      ? 'Scent Detection Master Score Sheet'
-                      : `${selectedClass?.class_name} Score Sheet`}
-                  </div>
-                  <div className="mt-2 grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
-                    <div><strong>Trial:</strong> {trial?.trial_name || '—'}</div>
-                    <div><strong>Date:</strong> {selectedClass?.trial_date || '—'}</div>
-                    <div><strong>Class:</strong> {selectedClass?.class_name || '—'}</div>
-                    <div>
-                      <strong>Rounds:</strong>{' '}
-                      {pairedRounds.map((round) => round.round_number).join(' and ') || '—'}
+                <div className="grid gap-3 border-b-2 border-gray-900 pb-3 md:grid-cols-[1fr_auto] md:items-start">
+                  <div>
+                    <div className="text-2xl font-black uppercase tracking-wide">
+                      {scoreSheetType === 'scent'
+                        ? 'Scent Detection Master Score Sheet'
+                        : `${selectedClass?.class_name} Score Sheet`}
                     </div>
-                    <div className="sm:col-span-2"><strong>Judge:</strong> {selectedClass?.judge_name || '—'}</div>
+                    <div className="mt-2 grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
+                      <div>
+                        <strong>Trial:</strong> {trial?.trial_name || '—'}
+                      </div>
+                      <div>
+                        <strong>Date:</strong> {selectedClass?.trial_date || '—'}
+                      </div>
+                      <div>
+                        <strong>Class:</strong> {selectedClass?.class_name || '—'}
+                      </div>
+                      <div>
+                        <strong>Rounds:</strong>{' '}
+                        {pairedRounds.map((round) => round.round_number).join(' and ') || '—'}
+                      </div>
+                      <div className="sm:col-span-2">
+                        <strong>Judge:</strong> {selectedClass?.judge_name || '—'}
+                      </div>
+                    </div>
                   </div>
+                  <Badge variant="outline" className="w-fit border-gray-900 bg-white text-gray-900">
+                    {new Set(entries.map((entry) => entry.cwagsNumber || entry.id)).size}{' '}
+                    {new Set(entries.map((entry) => entry.cwagsNumber || entry.id)).size === 1
+                      ? 'team'
+                      : 'teams'}
+                  </Badge>
                 </div>
-                <Badge variant="outline" className="w-fit border-gray-900 bg-white text-gray-900">
-                  {new Set(entries.map((entry) => entry.cwagsNumber || entry.id)).size}{' '}
-                  {new Set(entries.map((entry) => entry.cwagsNumber || entry.id)).size === 1
-                    ? 'team'
-                    : 'teams'}
-                </Badge>
-              </div>
-              {scoreSheetType === 'scent' && (
-                <p className="pt-3 text-xs leading-relaxed">
-                  <strong>Faults:</strong> Dropped food; dog stops working; handler guiding dog;
-                  incorrect find; destructive behavior; disturbing the search area; verbally naming
-                  the item; continuing the search after “alert”; or crossing the line where prohibited.
-                </p>
-              )}
+                {scoreSheetType === 'scent' && (
+                  <p className="pt-3 text-xs leading-relaxed">
+                    <strong>Faults:</strong> Dropped food; dog stops working; handler guiding dog;
+                    incorrect find; destructive behavior; disturbing the search area; verbally
+                    naming the item; continuing the search after “alert”; or crossing the line where
+                    prohibited.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -728,7 +751,9 @@ export default function DigitalScoreEntry({
                               {sheetRow.roundNumber}
                             </td>
                           )}
-                          <td className="border p-2 font-mono text-sm">{identityEntry.cwagsNumber}</td>
+                          <td className="border p-2 font-mono text-sm">
+                            {identityEntry.cwagsNumber}
+                          </td>
                           <td className="border p-2 text-sm">
                             <div className="font-semibold">{identityEntry.dogName}</div>
                             <div>{identityEntry.handlerName}</div>
@@ -740,8 +765,7 @@ export default function DigitalScoreEntry({
                       );
                     }
                     if (!entry) return null;
-                    const isAbsent =
-                      isAbsentSelection(entry.entry_status);
+                    const isAbsent = isAbsentSelection(entry.entry_status);
                     const isDisabled = entry.entry_type === 'feo' || isAbsent;
                     return (
                       <tr
@@ -880,8 +904,7 @@ export default function DigitalScoreEntry({
                 </thead>
                 <tbody>
                   {displayedEntries.map((entry, idx) => {
-                    const isAbsent =
-                      isAbsentSelection(entry.entry_status);
+                    const isAbsent = isAbsentSelection(entry.entry_status);
                     return (
                       <tr
                         key={entry.id}
@@ -931,7 +954,9 @@ export default function DigitalScoreEntry({
                         <td className="border p-1 w-32">
                           <Input
                             value={entry.numerical_score}
-                            onChange={(e) => updateEntry(entry.id, 'numerical_score', e.target.value)}
+                            onChange={(e) =>
+                              updateEntry(entry.id, 'numerical_score', e.target.value)
+                            }
                             type="number"
                             min={
                               selectedClass.class_name?.toLowerCase().includes('obedience 5')
@@ -959,7 +984,9 @@ export default function DigitalScoreEntry({
                             type={placementDiscipline === 'rally' ? 'text' : 'number'}
                             min={placementDiscipline === 'obedience' ? 1 : undefined}
                             className="w-full h-8 text-center text-sm"
-                            placeholder={placementDiscipline === 'rally' ? 'm:ss.cc' : 'Only for ties'}
+                            placeholder={
+                              placementDiscipline === 'rally' ? 'm:ss.cc' : 'Only for ties'
+                            }
                             disabled={entry.entry_type === 'feo' || isAbsent}
                           />
                         </td>
@@ -997,8 +1024,7 @@ export default function DigitalScoreEntry({
                 </thead>
                 <tbody>
                   {displayedEntries.map((entry, idx) => {
-                    const isAbsent =
-                      isAbsentSelection(entry.entry_status);
+                    const isAbsent = isAbsentSelection(entry.entry_status);
                     return (
                       <tr
                         key={entry.id}
@@ -1077,9 +1103,15 @@ export default function DigitalScoreEntry({
                           <Select
                             value={entry.manual_placement || 'none'}
                             onValueChange={(value) =>
-                              updateEntry(entry.id, 'manual_placement', value === 'none' ? '' : value)
+                              updateEntry(
+                                entry.id,
+                                'manual_placement',
+                                value === 'none' ? '' : value
+                              )
                             }
-                            disabled={entry.entry_type === 'feo' || entry.division === 'TO' || isAbsent}
+                            disabled={
+                              entry.entry_type === 'feo' || entry.division === 'TO' || isAbsent
+                            }
                           >
                             <SelectTrigger className="h-8 bg-white">
                               <SelectValue placeholder="Optional" />
@@ -1106,11 +1138,11 @@ export default function DigitalScoreEntry({
               Save writes every completed row to its displayed round. Blank rows are left unchanged.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
-              {entryMode === 'score_sheet' && onAddDayOfEntry && (
+              {onAddDayOfEntry && (
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => onAddDayOfEntry(Number(pairedRounds[0]?.round_number || 1))}
+                  onClick={onAddDayOfEntry}
                 >
                   <UserPlus className="mr-2 h-4 w-4" />
                   Add Day-of Entry
@@ -1121,9 +1153,7 @@ export default function DigitalScoreEntry({
                 {saving
                   ? 'Saving…'
                   : entryMode === 'score_sheet' && pairedRounds.length > 1
-                    ? `Save Rounds ${pairedRounds
-                        .map((round) => round.round_number)
-                        .join(' & ')}`
+                    ? `Save Rounds ${pairedRounds.map((round) => round.round_number).join(' & ')}`
                     : `Save Round ${selectedClass?.round_number}`}
               </Button>
             </div>

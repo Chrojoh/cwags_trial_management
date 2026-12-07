@@ -508,13 +508,25 @@ export async function generateCloseToTitlesReport(
 
     console.log(`🐕 Found ${dogClassMap.size} unique dog/class combinations`);
 
+    // A dog may be entered in several classes. Load and filter its tracker
+    // history once for this report instead of repeating the same work per class.
+    const historyByDog = new Map<string, Promise<Awaited<ReturnType<typeof getDogTrialHistory>>>>();
+    const getHistoryForDog = (cwagsNumber: string) => {
+      let history = historyByDog.get(cwagsNumber);
+      if (!history) {
+        history = getDogTrialHistory(cwagsNumber);
+        historyByDog.set(cwagsNumber, history);
+      }
+      return history;
+    };
+
     // -------------------------------------------------------
     // Step 4: For each dog/class, analyze their status
     // -------------------------------------------------------
     for (const [key, dogClass] of dogClassMap) {
       try {
         // Get tracker history for this dog
-        const history = await getDogTrialHistory(dogClass.cwagsNumber);
+        const history = await getHistoryForDog(dogClass.cwagsNumber);
 
         // Analyze current status from tracker
         const trackerStatus = analyzeTrackerHistory(history, dogClass.className);

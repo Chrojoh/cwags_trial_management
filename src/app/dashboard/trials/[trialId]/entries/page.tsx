@@ -325,9 +325,9 @@ export default function TrialEntriesPage() {
           submitted_at: entry.submitted_at || '',
           is_junior_handler: entry.is_junior_handler,
           total_fee: 0,
-          amount_paid: entry.amount_paid || 0,
+          amount_paid: 0,
           fees_waived: entry.fees_waived || false,
-          amount_owed: entry.amount_owed || 0,
+          amount_owed: 0,
           entry_selections: [],
           entry_ids: [],
           registration_pending: entry.registration_pending === true || /^PENDING-/i.test(cwagsNumber),
@@ -336,6 +336,20 @@ export default function TrialEntriesPage() {
 
       // Add this entry's ID to the group
       grouped[cwagsNumber].entry_ids.push(entry.id!);
+
+      // The saved summary includes package and variable-pricing discounts.
+      // A legitimate zero must remain zero, so only calculate from selections
+      // for legacy rows where amount_owed is missing.
+      const legacySelectionFee = (entry.entry_selections || [])
+        .filter((selection) => isBillableSelection(selection.entry_status))
+        .reduce((total, selection) => total + Number(selection.fee || 0), 0);
+      const savedEntryFee =
+        entry.amount_owed === null || entry.amount_owed === undefined
+          ? legacySelectionFee
+          : Number(entry.amount_owed);
+      grouped[cwagsNumber].total_fee += entry.fees_waived ? 0 : savedEntryFee;
+      grouped[cwagsNumber].amount_owed += entry.fees_waived ? 0 : savedEntryFee;
+      grouped[cwagsNumber].amount_paid += Number(entry.amount_paid || 0);
 
       // ✅ SORT entry selections by day number, then by class order
       const sortedSelections = entry.entry_selections
@@ -393,10 +407,6 @@ export default function TrialEntriesPage() {
             division: selection.division,
           });
 
-          // Add to total fee
-          if (isBillableSelection(selection.entry_status)) {
-            grouped[cwagsNumber].total_fee += selection.fee;
-          }
         });
       }
     });

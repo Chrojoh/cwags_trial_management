@@ -2,7 +2,12 @@
 import { getSupabaseBrowser } from '@/lib/supabaseBrowser';
 import { getClassOrder } from '@/lib/cwagsClassNames';
 import { isBillableSelection, isRunningOrderSelection } from '@/lib/selectionStatus';
-import { calculatePassRate, isAbsentResult, isFailingResult, isPassingResult } from '@/lib/resultMetrics';
+import {
+  calculatePassRate,
+  isAbsentResult,
+  isFailingResult,
+  isPassingResult,
+} from '@/lib/resultMetrics';
 import { fetchAllPages } from '@/lib/supabasePagination';
 import { compareDateOnly } from '@/lib/dateOnly';
 import { validateTrialRoundSequence } from '@/lib/trialRoundSequence';
@@ -178,7 +183,10 @@ export const simpleTrialOperations = {
 
       if (authError || !authUser) {
         console.error('Could not verify the authenticated trial creator:', authError);
-        return { success: false, error: 'Your session could not be verified. Please sign in again.' };
+        return {
+          success: false,
+          error: 'Your session could not be verified. Please sign in again.',
+        };
       }
 
       // Handle the hardcoded user ID issue
@@ -395,11 +403,13 @@ export const simpleTrialOperations = {
         });
 
         const assignedIds = Array.from(
-          new Set([
-            ...(secretaryAssignments || []).map((assignment: any) => assignment.trial_id),
-            ...(assignments || []).map((assignment: any) => assignment.trial_id),
-            ...(collaborations || []).map((collaboration: any) => collaboration.trial_id),
-          ].filter(Boolean))
+          new Set(
+            [
+              ...(secretaryAssignments || []).map((assignment: any) => assignment.trial_id),
+              ...(assignments || []).map((assignment: any) => assignment.trial_id),
+              ...(collaborations || []).map((collaboration: any) => collaboration.trial_id),
+            ].filter(Boolean)
+          )
         );
 
         let assignedTrials: any[] = [];
@@ -423,9 +433,7 @@ export const simpleTrialOperations = {
         );
 
         // Sort by start date
-        uniqueTrials.sort(
-          (a, b) => compareDateOnly(b.start_date, a.start_date)
-        );
+        uniqueTrials.sort((a, b) => compareDateOnly(b.start_date, a.start_date));
 
         return { success: true, data: uniqueTrials };
       }
@@ -824,14 +832,16 @@ export const simpleTrialOperations = {
       const incomingIds = new Set(
         newRounds.map((round) => round.id).filter((id): id is string => Boolean(id))
       );
-      const roundsToDelete = incomingIds.size > 0
-        ? existingRounds?.filter((round) => !incomingIds.has(round.id))
-        : existingRounds?.filter(
-            (round) => !newRounds.some((incoming) => incoming.round_number === round.round_number)
-          );
-      const roundsWithEntries = roundsToDelete?.filter(
-        (round) => round.entry_selections && round.entry_selections.length > 0
-      ) || [];
+      const roundsToDelete =
+        incomingIds.size > 0
+          ? existingRounds?.filter((round) => !incomingIds.has(round.id))
+          : existingRounds?.filter(
+              (round) => !newRounds.some((incoming) => incoming.round_number === round.round_number)
+            );
+      const roundsWithEntries =
+        roundsToDelete?.filter(
+          (round) => round.entry_selections && round.entry_selections.length > 0
+        ) || [];
       if (roundsWithEntries.length > 0) {
         const roundNumbers = roundsWithEntries.map((round) => round.round_number).join(', ');
         return {
@@ -851,7 +861,8 @@ export const simpleTrialOperations = {
       if (renumberedIds.length > 0 && anyExistingEntries) {
         return {
           success: false,
-          error: 'Rounds with existing entries cannot be renumbered. Remove or move the entries before changing the round sequence.',
+          error:
+            'Rounds with existing entries cannot be renumbered. Remove or move the entries before changing the round sequence.',
         };
       }
 
@@ -951,18 +962,22 @@ export const simpleTrialOperations = {
         console.log(`Successfully deleted ${roundsToDelete.length} unused rounds`);
       }
 
-      const beforeSnapshot = (existingRounds || []).map((round) => ({
-        id: round.id,
-        round_number: round.round_number,
-        judge_name: round.judge_name,
-        is_reset: Boolean(round.is_reset),
-      })).sort((a, b) => Number(a.round_number) - Number(b.round_number));
-      const afterSnapshot = results.map((round) => ({
-        id: round.id,
-        round_number: round.round_number,
-        judge_name: round.judge_name,
-        is_reset: Boolean(round.is_reset),
-      })).sort((a, b) => Number(a.round_number) - Number(b.round_number));
+      const beforeSnapshot = (existingRounds || [])
+        .map((round) => ({
+          id: round.id,
+          round_number: round.round_number,
+          judge_name: round.judge_name,
+          is_reset: Boolean(round.is_reset),
+        }))
+        .sort((a, b) => Number(a.round_number) - Number(b.round_number));
+      const afterSnapshot = results
+        .map((round) => ({
+          id: round.id,
+          round_number: round.round_number,
+          judge_name: round.judge_name,
+          is_reset: Boolean(round.is_reset),
+        }))
+        .sort((a, b) => Number(a.round_number) - Number(b.round_number));
       if (JSON.stringify(beforeSnapshot) !== JSON.stringify(afterSnapshot)) {
         const { data: classContext } = await supabase
           .from('trial_classes')
@@ -972,14 +987,21 @@ export const simpleTrialOperations = {
         const { data: authData } = await supabase.auth.getUser();
         const user = authData.user;
         const { data: profile } = user
-          ? await supabase.from('users').select('first_name,last_name,email').eq('id', user.id).maybeSingle()
+          ? await supabase
+              .from('users')
+              .select('first_name,last_name,email')
+              .eq('id', user.id)
+              .maybeSingle()
           : { data: null };
         const trialDay = Array.isArray(classContext?.trial_days)
           ? classContext.trial_days[0]
           : classContext?.trial_days;
         if (trialDay?.trial_id) {
-          const userName = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim()
-            || profile?.email || user?.email || 'Authenticated user';
+          const userName =
+            [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() ||
+            profile?.email ||
+            user?.email ||
+            'Authenticated user';
           const { error: journalError } = await supabase.from('trial_activity_log').insert({
             trial_id: trialDay.trial_id,
             activity_type: 'round_configuration_changed',
@@ -992,7 +1014,8 @@ export const simpleTrialOperations = {
               after: afterSnapshot,
             },
           });
-          if (journalError) console.error('Failed to journal round configuration change:', journalError);
+          if (journalError)
+            console.error('Failed to journal round configuration change:', journalError);
         }
       }
 
@@ -1429,9 +1452,7 @@ export const simpleTrialOperations = {
         // retain their IDs and original created_at timestamps.
         const selectionsToDelete = existingSelections
           .filter(
-            (sel) =>
-              !selectionsWithScoreIds.has(sel.id) &&
-              !desiredRoundIds.has(sel.trial_round_id)
+            (sel) => !selectionsWithScoreIds.has(sel.id) && !desiredRoundIds.has(sel.trial_round_id)
           )
           .map((sel) => sel.id);
 
@@ -1934,24 +1955,44 @@ export const simpleTrialOperations = {
     try {
       console.log('Bulk updating scores:', scores.length, 'scores');
 
-      const results = [];
-      for (const scoreUpdate of scores) {
-        const result = await this.upsertScore({
+      const scoredAt = new Date().toISOString();
+      const rows = scores.map((scoreUpdate) => {
+        let roundId = scoreUpdate.trial_round_id;
+        const parts = roundId.split('-');
+        const suffix = parts[parts.length - 1];
+        if (['GB', 'BJ', 'T', 'P', 'C'].includes(suffix)) roundId = parts.slice(0, -1).join('-');
+        const score = scoreUpdate.scoreData || {};
+        return {
           entry_selection_id: scoreUpdate.entry_selection_id,
-          trial_round_id: scoreUpdate.trial_round_id,
-          ...scoreUpdate.scoreData,
-        });
+          trial_round_id: roundId,
+          is_reset_round: score.is_reset_round || false,
+          scent1: score.scent1 ?? null,
+          scent2: score.scent2 ?? null,
+          scent3: score.scent3 ?? null,
+          scent4: score.scent4 ?? null,
+          fault1: score.fault1 ?? null,
+          fault2: score.fault2 ?? null,
+          time_seconds: score.time_seconds ?? null,
+          numerical_score: score.numerical_score ?? null,
+          pass_fail: score.pass_fail ?? null,
+          entry_status: score.entry_status || 'present',
+          judge_notes: score.judge_notes || null,
+          scored_by: score.scored_by || null,
+          scored_at: scoredAt,
+        };
+      });
+      const { data: results, error } = await supabase
+        .from('scores')
+        .upsert(rows, { onConflict: 'entry_selection_id', ignoreDuplicates: false })
+        .select();
 
-        if (!result.success) {
-          console.error('Failed to update score:', scoreUpdate.entry_selection_id, result.error);
-          return { success: false, error: `Failed to update score: ${result.error}` };
-        }
-
-        results.push(result.data);
+      if (error) {
+        console.error('Bulk score update failed:', error);
+        return { success: false, error: error.message || error };
       }
 
       console.log('All scores updated successfully');
-      return { success: true, data: results };
+      return { success: true, data: results || [] };
     } catch (error) {
       console.error('Error in bulk score update:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
@@ -1992,8 +2033,7 @@ export const simpleTrialOperations = {
         ).length,
         failedEntries: entries.filter(
           (e: any) =>
-            e.scores &&
-            e.scores.some((s: any) => ['Fail', 'NQ'].includes(String(s.pass_fail)))
+            e.scores && e.scores.some((s: any) => ['Fail', 'NQ'].includes(String(s.pass_fail)))
         ).length,
         gamesSubclass: gamesSubclass,
       };
@@ -2580,10 +2620,7 @@ export const simpleTrialOperations = {
             const passCount = classEntries.filter(
               (entry: any) =>
                 entry.entry_status?.toLowerCase() !== 'no_show' &&
-                getScoresArray(entry).some(
-                  (s: any) =>
-                    isPassingResult(s)
-                )
+                getScoresArray(entry).some((s: any) => isPassingResult(s))
             ).length;
 
             const failCount = classEntries.filter(
@@ -2783,8 +2820,7 @@ export const simpleTrialOperations = {
             entries: (round.entry_selections || [])
               .filter(
                 (selection: any) =>
-                  selection.entries &&
-                  isRunningOrderSelection(selection.entry_status)
+                  selection.entries && isRunningOrderSelection(selection.entry_status)
               ) // Only active entries belong on running orders
               .map((selection: any) => ({
                 id: selection.id,

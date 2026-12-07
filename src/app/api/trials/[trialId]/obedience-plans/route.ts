@@ -39,14 +39,19 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (planError && !setupRequired) return NextResponse.json({ error: 'Unable to load Obedience plans.' }, { status: 500 });
   const latest = new Map<string, unknown>();
   const latestFinalized = new Map<string, unknown>();
+  const savedStatuses = new Map<string, Set<string>>();
   for (const revision of revisions || []) {
     if (!latest.has(revision.trial_round_id)) latest.set(revision.trial_round_id, revision);
     if (revision.status === 'finalized' && !latestFinalized.has(revision.trial_round_id)) latestFinalized.set(revision.trial_round_id, revision);
+    const statuses = savedStatuses.get(revision.trial_round_id) || new Set<string>();
+    statuses.add(revision.status);
+    savedStatuses.set(revision.trial_round_id, statuses);
   }
   return NextResponse.json({
     rounds: rounds || [],
     plans: Object.fromEntries(latest),
     finalizedPlans: Object.fromEntries(latestFinalized),
+    savedStatuses: Object.fromEntries([...savedStatuses].map(([roundId, statuses]) => [roundId, [...statuses]])),
     setupRequired,
     rulesetId: OBEDIENCE_RULESET_ID,
   });
