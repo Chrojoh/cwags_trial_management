@@ -495,9 +495,6 @@ export async function POST(
         body.volunteer_preferences && typeof body.volunteer_preferences === 'object'
           ? body.volunteer_preferences
           : null,
-      // Waitlisting is tracked per round selection. The parent entry remains a
-      // valid submitted entry even when every requested round is waitlisted.
-      entry_status: 'submitted',
       registration_pending: pendingRegistration,
     };
 
@@ -515,6 +512,10 @@ export async function POST(
           trial_id: trialId,
           cwags_number: cwagsNumber,
           ...entryValues,
+          // A new public entry always starts as submitted. Existing entries
+          // are handled below, after each selected round has been checked for
+          // capacity, so an ordinary edit cannot accidentally undo approval.
+          entry_status: 'submitted',
           total_fee: 0,
           amount_owed: 0,
           payment_status: 'pending',
@@ -628,9 +629,21 @@ export async function POST(
       0
     );
     const amountOwed = primary?.fees_waived ? Number(primary.amount_paid || 0) : totalFee;
+
+    // Preserve a secretary's existing confirmation only when the edit leaves
+    // every selected round active. A newly waitlisted round needs attention,
+    // so it deliberately returns the parent entry to submitted instead of
+    // silently treating that new request as confirmed.
+    const hasWaitlistedSelection = (finalSelections || []).some(
+      (selection: any) => String(selection.entry_status).toLowerCase() === 'waitlisted',
+    );
+    const finalEntryStatus =
+      !isNew && primary?.entry_status === 'confirmed' && !hasWaitlistedSelection
+        ? 'confirmed'
+        : 'submitted';
     const { error: totalError } = await db
       .from('entries')
-      .update({ total_fee: totalFee, amount_owed: amountOwed })
+      .update({ total_fee: totalFee, amount_owed: amountOwed, entry_status: finalEntryStatus })
       .eq('id', entryId);
     if (totalError) throw totalError;
 

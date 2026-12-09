@@ -2481,11 +2481,27 @@ export default function PublicEntryForm() {
                 <span className="text-sm"><strong>Add a seminar registration</strong><br />Choose handler space to bring a dog, or audit space to observe without a dog.</span>
               </label>
               {formData.seminar_requested && <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Button type="button" disabled={seminar.handler_spots_remaining === 0} variant={formData.seminar_seat_type==='handler'?'default':'outline'} onClick={()=>setFormData(p=>({...p,seminar_seat_type:'handler'}))}>
-                  Handler space{seminar.handler_spots_remaining !== null && seminar.handler_spots_remaining !== undefined ? ` · ${seminar.handler_spots_remaining} available` : ''}
+                <Button
+                  type="button"
+                  disabled={seminar.handler_spots_remaining === 0}
+                  aria-pressed={formData.seminar_seat_type === 'handler'}
+                  variant="outline"
+                  className={formData.seminar_seat_type === 'handler' ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm hover:bg-indigo-800 hover:text-white' : 'border-slate-300 bg-white text-slate-900 hover:bg-indigo-50'}
+                  onClick={() => setFormData(p => ({ ...p, seminar_seat_type: 'handler' }))}
+                >
+                  {formData.seminar_seat_type === 'handler' && <CheckCircle className="mr-2 h-4 w-4" aria-hidden="true" />}
+                  {formData.seminar_seat_type === 'handler' ? 'Selected: Handler space' : 'Handler space'}{seminar.handler_spots_remaining !== null && seminar.handler_spots_remaining !== undefined ? ` · ${seminar.handler_spots_remaining} available` : ''}
                 </Button>
-                <Button type="button" disabled={seminar.audit_spots_remaining === 0} variant={formData.seminar_seat_type==='audit'?'default':'outline'} onClick={()=>setFormData(p=>({...p,seminar_seat_type:'audit'}))}>
-                  Audit space{seminar.audit_spots_remaining !== null && seminar.audit_spots_remaining !== undefined ? ` · ${seminar.audit_spots_remaining} available` : ''}
+                <Button
+                  type="button"
+                  disabled={seminar.audit_spots_remaining === 0}
+                  aria-pressed={formData.seminar_seat_type === 'audit'}
+                  variant="outline"
+                  className={formData.seminar_seat_type === 'audit' ? 'border-indigo-700 bg-indigo-700 text-white shadow-sm hover:bg-indigo-800 hover:text-white' : 'border-slate-300 bg-white text-slate-900 hover:bg-indigo-50'}
+                  onClick={() => setFormData(p => ({ ...p, seminar_seat_type: 'audit' }))}
+                >
+                  {formData.seminar_seat_type === 'audit' && <CheckCircle className="mr-2 h-4 w-4" aria-hidden="true" />}
+                  {formData.seminar_seat_type === 'audit' ? 'Selected: Audit space' : 'Audit space'}{seminar.audit_spots_remaining !== null && seminar.audit_spots_remaining !== undefined ? ` · ${seminar.audit_spots_remaining} available` : ''}
                 </Button>
               </div>}
               {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type==='handler' ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for the trial discount.` : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the run-based trial discount.`}</p>}
