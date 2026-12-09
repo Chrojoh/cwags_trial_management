@@ -1043,7 +1043,7 @@ export default function TrialJournalPage() {
 
                     <div className="text-gray-700 whitespace-pre-line">{entry.description}</div>
 
-                    {entry.amount !== undefined && (
+                    {entry.amount !== undefined && entry.type !== 'refund_processed' && (
                       <div className="mt-2 text-sm font-semibold text-gray-900">
                         {formatCurrency(entry.amount)}
                       </div>
