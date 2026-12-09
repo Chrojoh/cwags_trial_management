@@ -31,6 +31,7 @@ interface JournalEntry {
     | 'entry_deleted'
     | 'entry_modified'
     | 'payment_received'
+    | 'refund_processed'
     | 'entry_withdrawn'
     | 'fees_waived'
     | 'fees_unwaived'
@@ -151,6 +152,7 @@ export default function TrialJournalPage() {
             'running_order_changed',
             'score_corrected',
             'payment_received',
+            'refund_processed',
           ])
           .order('created_at', { ascending: false })
           .range(from, to)
@@ -269,15 +271,21 @@ export default function TrialJournalPage() {
             entry_id: activity.entry_id,
             snapshot: snapshot,
           });
-        } else if (activity.activity_type === 'payment_received') {
+        } else if (
+          activity.activity_type === 'payment_received' ||
+          activity.activity_type === 'refund_processed'
+        ) {
+          const isRefund = activity.activity_type === 'refund_processed';
           entries.push({
             id: activity.id,
             timestamp: activity.created_at,
-            type: 'payment_received',
+            type: isRefund ? 'refund_processed' : 'payment_received',
             handler_name: snapshot.handler_name || 'Unknown',
             dog_call_name: snapshot.dog_call_name || 'Unknown',
             cwags_number: snapshot.cwags_number || 'Unknown',
-            description: `Payment received: $${Number(snapshot.amount || 0).toFixed(2)}`,
+            description: isRefund
+              ? `Refund issued: ${formatCurrency(Math.abs(Number(snapshot.amount || 0)))}`
+              : `Payment received: ${formatCurrency(Number(snapshot.amount || 0))}`,
             amount: Number(snapshot.amount || 0),
             payment_method: snapshot.payment_method,
             payment_received_by: snapshot.payment_received_by,
@@ -525,7 +533,7 @@ export default function TrialJournalPage() {
       // Payment audit snapshots intentionally contain financial facts, while
       // the entry table remains the source for the registration number.
       entries.forEach((journalEntry) => {
-        if (journalEntry.type !== 'payment_received') return;
+        if (!['payment_received', 'refund_processed'].includes(journalEntry.type)) return;
         const matchingEntry = entriesData?.find((entry) => entry.id === journalEntry.entry_id);
         if (matchingEntry) {
           journalEntry.handler_name = matchingEntry.handler_name || journalEntry.handler_name;
@@ -545,7 +553,7 @@ export default function TrialJournalPage() {
 
         const auditedTransactionIds = new Set(
           entries
-            .filter((entry) => entry.type === 'payment_received')
+            .filter((entry) => ['payment_received', 'refund_processed'].includes(entry.type))
             .map((entry) => entry.snapshot?.transaction_id)
             .filter(Boolean),
         );
@@ -557,14 +565,17 @@ export default function TrialJournalPage() {
           if (auditedTransactionIds.has(payment.id)) return;
           const entry = entriesData?.find((e) => e.id === payment.entry_id);
 
+          const isRefund = Number(payment.amount || 0) < 0;
           entries.push({
             id: `payment-${payment.id}`,
             timestamp: payment.created_at || payment.payment_date,
-            type: 'payment_received',
+            type: isRefund ? 'refund_processed' : 'payment_received',
             handler_name: entry?.handler_name || 'Unknown',
             dog_call_name: entry?.dog_call_name || 'Unknown',
             cwags_number: entry?.cwags_number || 'Unknown',
-            description: `Payment received: $${payment.amount}`,
+            description: isRefund
+              ? `Refund issued: ${formatCurrency(Math.abs(Number(payment.amount || 0)))}`
+              : `Payment received: ${formatCurrency(Number(payment.amount || 0))}`,
             amount: payment.amount || 0,
             payment_method: payment.payment_method,
             payment_received_by: payment.payment_received_by,
@@ -716,6 +727,8 @@ export default function TrialJournalPage() {
         return <FileEdit className="h-5 w-5 text-orange-600" />;
       case 'payment_received':
         return <DollarSign className="h-5 w-5 text-green-600" />;
+      case 'refund_processed':
+        return <RefreshCw className="h-5 w-5 text-orange-700" />;
       case 'fees_waived':
         return <AlertCircle className="h-5 w-5 text-purple-600" />;
       case 'fees_unwaived':
@@ -757,6 +770,8 @@ export default function TrialJournalPage() {
         return 'bg-orange-100 text-orange-800';
       case 'payment_received':
         return 'bg-green-100 text-green-800';
+      case 'refund_processed':
+        return 'bg-orange-100 text-orange-800';
       case 'fees_waived':
         return 'bg-purple-100 text-purple-800';
       case 'fees_unwaived':
@@ -943,6 +958,7 @@ export default function TrialJournalPage() {
               <option value="entry_edited">Entry Detail Edits</option>
               <option value="dog_substituted">Dog Substitutions</option>
               <option value="payment_received">Payments</option>
+              <option value="refund_processed">Refunds</option>
               <option value="fees_waived">Fees Waived</option>
               <option value="fees_unwaived">Fee Waivers Removed</option>
               <option value="waitlist_promoted">Waitlist Promotions</option>
@@ -1039,14 +1055,16 @@ export default function TrialJournalPage() {
                         {entry.payment_received_by && (
                           <>
                             <span className="mx-2">•</span>
-                            <span className="font-medium">Received by:</span>{' '}
+                            <span className="font-medium">
+                              {entry.type === 'refund_processed' ? 'Issued by:' : 'Received by:'}
+                            </span>{' '}
                             {entry.payment_received_by}
                           </>
                         )}
                       </div>
                     )}
 
-                    {entry.type === 'payment_received' && entry.recorded_by && (
+                    {['payment_received', 'refund_processed'].includes(entry.type) && entry.recorded_by && (
                       <div className="mt-1 text-sm text-gray-600">
                         <span className="font-medium">Recorded by:</span> {entry.recorded_by}
                       </div>
@@ -1122,14 +1140,21 @@ export default function TrialJournalPage() {
                       a complete historical copy of the entry or its class selections.
                     </p>
                   </div>
-                  {selectedEntry.type === 'payment_received' && (
+                  {['payment_received', 'refund_processed'].includes(selectedEntry.type) && (
                     <div className="rounded-lg border border-green-200 bg-green-50 p-4 space-y-2 text-sm">
-                      <h3 className="font-semibold text-gray-900">Payment recorded</h3>
+                      <h3 className="font-semibold text-gray-900">
+                        {selectedEntry.type === 'refund_processed' ? 'Refund issued' : 'Payment recorded'}
+                      </h3>
                       <p>Amount: {formatCurrency(Number(entryDetails.event.amount ?? selectedEntry.amount ?? 0))}</p>
                       <p>Payment date: {journalPaymentDate(entryDetails.event.payment_date)}</p>
                       <p>Recorded in journal: {formatTimestamp(selectedEntry.timestamp)}</p>
                       {selectedEntry.payment_method && <p>Method: {selectedEntry.payment_method}</p>}
-                      {selectedEntry.payment_received_by && <p>Received by: {selectedEntry.payment_received_by}</p>}
+                      {selectedEntry.payment_received_by && (
+                        <p>
+                          {selectedEntry.type === 'refund_processed' ? 'Issued by' : 'Received by'}:{' '}
+                          {selectedEntry.payment_received_by}
+                        </p>
+                      )}
                       {selectedEntry.recorded_by && <p>Recorded by: {selectedEntry.recorded_by}</p>}
                       {selectedEntry.notes && <p>Note: {selectedEntry.notes}</p>}
                     </div>

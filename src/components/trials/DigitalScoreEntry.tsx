@@ -400,7 +400,12 @@ export default function DigitalScoreEntry({
       setSaving(true);
 
       const entriesToSave = displayedEntries.filter((entry) => {
-        if (entry.entry_type === 'feo' || isAbsentSelection(entry.entry_status)) return true;
+        // FEO dogs are printed on the sheet so the judge can account for the
+        // running order, but they never receive or save a result.  Keeping
+        // them out of this payload also prevents a misleading score-journal
+        // event when another dog on the sheet is saved.
+        if (entry.entry_type === 'feo') return false;
+        if (isAbsentSelection(entry.entry_status)) return true;
         if (scoreSheetType === 'scent') {
           return Boolean(
             entry.scent1 ||

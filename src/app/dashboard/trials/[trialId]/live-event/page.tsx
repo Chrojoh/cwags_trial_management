@@ -2011,6 +2011,9 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       // Prepare scores to update - only include entries with meaningful scoring data
       const scoresToUpdate = classEntries
         .filter((entry) => {
+          // FEO rows remain visible in the running order, but C-WAGS FEO
+          // performances do not have a recorded result or score history.
+          if (entry.entry_type === 'feo') return false;
           // Only save if there are scores AND they have at least pass_fail or other scoring fields
           if (!entry.scores || entry.scores.length === 0) return false;
 
