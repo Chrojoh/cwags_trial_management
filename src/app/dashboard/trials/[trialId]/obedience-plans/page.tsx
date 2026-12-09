@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle, Copy, Eye, GripVertical, Info, Link2, LockKeyhole, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, CheckCircle, ChevronDown, ChevronUp, Circle, Copy, Eye, GripVertical, Info, Link2, ListChecks, LockKeyhole, Plus, Save, Trash2 } from 'lucide-react';
 import MainLayout from '@/components/layout/mainLayout';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -99,6 +99,7 @@ export default function ObediencePlansPage() {
   const [selectedLinkJudge, setSelectedLinkJudge] = useState('');
   const [createdJudgeLink, setCreatedJudgeLink] = useState('');
   const [linkSetupRequired, setLinkSetupRequired] = useState(false);
+  const [readinessOpen, setReadinessOpen] = useState(true);
 
   const authHeaders = async () => {
     const { data } = await getSupabaseBrowser().auth.getSession();
@@ -171,6 +172,35 @@ export default function ObediencePlansPage() {
   const hasSavedDraft = completedStatuses.includes('draft');
   const hasSubmittedPlan = completedStatuses.includes('submitted');
   const allRoundsFinalized = rounds.length > 0 && rounds.every((round) => savedPlans[round.id]?.plan?.status === 'finalized');
+  const readinessItems = useMemo(() => {
+    if (!plan || !selectedRound) return [];
+    const rulesChecked = issues.length === 0;
+    const saved = !dirty && (hasSavedDraft || hasSubmittedPlan || plan.status === 'finalized');
+    const submitted = hasSubmittedPlan || plan.status === 'finalized';
+    const finalized = plan.status === 'finalized';
+    return [
+      {
+        complete: true,
+        label: `${selectedRound.trial_classes.class_name}, Round ${selectedRound.round_number} selected`,
+      },
+      {
+        complete: rulesChecked,
+        label: rulesChecked ? 'Required course rules are complete' : `${issues.length} rule ${issues.length === 1 ? 'item needs' : 'items need'} attention`,
+      },
+      {
+        complete: saved,
+        label: saved ? 'Current judge order is saved' : 'Save the current judge order',
+      },
+      {
+        complete: submitted,
+        label: submitted ? 'Plan is submitted for secretary review' : 'Mark Submitted when the judge order is ready',
+      },
+      {
+        complete: finalized,
+        label: finalized ? 'Ready to print official score sheets' : rulesChecked ? 'Finalize for Printing when approved' : 'Finalizing is blocked until rule items are resolved',
+      },
+    ];
+  }, [dirty, hasSavedDraft, hasSubmittedPlan, issues.length, plan, selectedRound]);
   const isLocked = (index: number) => {
     if (!plan || !rules) return true;
     const definition = rules.exercises.find((exercise) => exercise.id === plan.items[index]?.exerciseId);
@@ -354,6 +384,27 @@ export default function ObediencePlansPage() {
                 {rounds.map((round) => <SelectItem key={round.id} value={round.id}>{formatTrialDay(round)} · {round.trial_classes.class_name} · Round {round.round_number} · {round.judge_name || 'Judge TBA'}</SelectItem>)}
               </SelectContent></Select>
             </CardContent></Card>
+            {readinessItems.length > 0 && <aside className="fixed bottom-5 right-5 z-40 w-[calc(100%-2.5rem)] max-w-sm rounded-xl border border-blue-300 bg-white shadow-xl" aria-label="Score sheet readiness checklist">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between gap-3 rounded-xl bg-blue-950 px-4 py-3 text-left text-white"
+                onClick={() => setReadinessOpen((open) => !open)}
+                aria-expanded={readinessOpen}
+              >
+                <span className="flex items-center gap-2 font-semibold"><ListChecks className="h-5 w-5" />Score Sheet Readiness</span>
+                {readinessOpen ? <ChevronDown className="h-5 w-5" /> : <ChevronUp className="h-5 w-5" />}
+              </button>
+              {readinessOpen && <div className="space-y-2 p-4 text-sm">
+                <p className="text-xs text-slate-600">This panel does not print. It only tracks the selected class plan.</p>
+                <ul className="space-y-2">
+                  {readinessItems.map((item) => <li key={item.label} className={`flex items-start gap-2 ${item.complete ? 'text-green-800' : 'text-amber-950'}`}>
+                    {item.complete ? <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+                    <span>{item.label}</span>
+                  </li>)}
+                </ul>
+                {plan?.status === 'finalized' && <p className="rounded-md bg-green-50 p-2 text-xs font-medium text-green-900">This plan is locked and ready for the official score-sheet export.</p>}
+              </div>}
+            </aside>}
             {plan && rules && <Card className={plan.status === 'finalized' ? 'border-green-400 bg-green-50/70' : ''}><CardHeader><CardTitle className="flex flex-wrap items-center gap-2">Obedience {plan.level} <Badge>{rules.maximumPoints} points · {rules.qualifyingPoints} to qualify</Badge><Badge variant="outline">Revision {plan.revision}</Badge><Badge className={plan.status === 'finalized' ? 'bg-green-700' : plan.status === 'submitted' ? 'bg-blue-700' : 'bg-amber-600'}>{plan.status === 'finalized' ? 'Finalized' : plan.status === 'submitted' ? 'Submitted' : 'Draft'}</Badge>{dirty && <Badge variant="destructive">Unsaved changes</Badge>}</CardTitle>{plan.status === 'finalized' && <p className="mt-2 text-sm font-medium text-green-800">This round is locked for printing. Reopen it only if the judge needs to revise the plan.</p>}</CardHeader><CardContent className="space-y-4">
               <p className="text-sm text-gray-600">Drag rows into the judge&apos;s order, or use the arrow buttons. Moving a row changes performance order only; official points and exercise identity cannot be edited.</p>
               {rules.exercises.some((exercise) => exercise.allowsPerformanceSegments) && <Alert className="border-blue-300 bg-blue-50 text-blue-950"><Info className="h-4 w-4" /><AlertDescription>
