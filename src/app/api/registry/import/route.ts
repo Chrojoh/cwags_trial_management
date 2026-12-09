@@ -18,6 +18,9 @@ type ExistingRegistryRow = RegistryImportRow & {
   is_active: boolean | null;
 };
 
+const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+const WORKBOOK_EXTENSION = /\.(xlsx|xlsm|xls)$/i;
+
 const readCell = (value: unknown): string => String(value ?? '').trim();
 const normalizeText = (value: string): string =>
   value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
@@ -44,6 +47,18 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { success: false, message: 'No file uploaded', error: 'No file uploaded' },
         { status: 400 }
+      );
+    }
+    if (!WORKBOOK_EXTENSION.test(file.name)) {
+      return NextResponse.json(
+        { success: false, message: 'Upload an Excel workbook (.xlsx, .xlsm, or .xls).', error: 'Unsupported file type' },
+        { status: 400 }
+      );
+    }
+    if (file.size <= 0 || file.size > MAX_WORKBOOK_BYTES) {
+      return NextResponse.json(
+        { success: false, message: 'The workbook must be between 1 byte and 10 MB.', error: 'Workbook is too large' },
+        { status: 413 }
       );
     }
 

@@ -29,7 +29,7 @@
     "@radix-ui/react-tabs": "^1.1.12",
     "@supabase/auth-helpers-nextjs": "^0.10.0",
     "@supabase/ssr": "^0.7.0",
-    "@supabase/supabase-js": "^2.81.1",
+    "@supabase/supabase-js": "2.120.0",
     "bcryptjs": "^3.0.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -39,9 +39,7 @@
     "dotenv": "^17.2.1",
     "fflate": "^0.3.11",
     "lucide-react": "^0.539.0",
-    "next": "^16.0.10",
-    "next-auth": "^4.24.13",
-    "nodemailer": "^7.0.10",
+    "next": "16.5.1",
     "pdf-lib": "^1.17.1",
     "react": "^19.2.3",
     "react-day-picker": "^9.12.0",
@@ -52,7 +50,7 @@
     "tailwindcss-animate": "^1.0.7",
     "xlsx": "^0.18.5",
     "xlsx-js-style": "^1.2.0",
-    "zod": "^4.0.17"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
@@ -62,12 +60,17 @@
     "@types/react-dom": "^19.1.7",
     "autoprefixer": "^10.4.21",
     "eslint": "^9",
-    "eslint-config-next": "15.4.6",
+    "eslint-config-next": "^15.4.6",
     "postcss": "^8.5.6",
     "prettier": "^3.8.1",
     "supabase": "^2.58.5",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.3",
     "typescript": "5.9.3"
+  },
+  "overrides": {
+    "cross-spawn": "8.0.0",
+    "source-map-js": "1.2.2",
+    "ws": "8.23.0"
   }
 }

@@ -4,6 +4,9 @@ import { parseScoreSheetWorkbook } from '@/lib/adminScoreSheetImport';
 
 export const dynamic = 'force-dynamic';
 
+const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+const WORKBOOK_EXTENSION = /\.(xlsx|xlsm|xls)$/i;
+
 export async function POST(request: NextRequest) {
   try {
     const authHeader = request.headers.get('authorization');
@@ -22,6 +25,12 @@ export async function POST(request: NextRequest) {
     const formData = await request.formData();
     const file = formData.get('file');
     if (!(file instanceof File)) return NextResponse.json({ error: 'No file uploaded' }, { status: 400 });
+    if (!WORKBOOK_EXTENSION.test(file.name)) {
+      return NextResponse.json({ error: 'Upload an Excel workbook (.xlsx, .xlsm, or .xls).' }, { status: 400 });
+    }
+    if (file.size <= 0 || file.size > MAX_WORKBOOK_BYTES) {
+      return NextResponse.json({ error: 'The workbook must be between 1 byte and 10 MB.' }, { status: 413 });
+    }
 
     const parsed = parseScoreSheetWorkbook(await file.arrayBuffer(), file.name, {
       includeRepeatedRows: formData.get('includeRepeatedRows') === 'true',

@@ -3,6 +3,8 @@ import { requireAdministrator, getServiceRoleClient } from '@/lib/apiAuth';
 import { parseRingsideWorkbook } from '@/lib/ringside/workbook';
 export const runtime = 'nodejs';
 
+const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+
 const groupBy = <T, K>(items: T[], keyFor: (item: T) => K): Map<K, T[]> => {
   const groups = new Map<K, T[]>();
   for (const item of items) {
@@ -21,8 +23,10 @@ export async function POST(req: NextRequest) {
   const file = form.get('file');
   const auth = await requireAdministrator(req);
   if (!auth.authorized) return auth.response;
-  if (!(file instanceof File) || !file.name.toLowerCase().endsWith('.xlsx'))
-    return NextResponse.json({ error: 'Choose an .xlsx workbook.' }, { status: 400 });
+  if (!(file instanceof File) || !/\.(xlsx|xlsm|xls)$/i.test(file.name))
+    return NextResponse.json({ error: 'Choose an Excel workbook (.xlsx, .xlsm, or .xls).' }, { status: 400 });
+  if (file.size <= 0 || file.size > MAX_WORKBOOK_BYTES)
+    return NextResponse.json({ error: 'The workbook must be between 1 byte and 10 MB.' }, { status: 413 });
   let parsed;
   try {
     parsed = parseRingsideWorkbook(await file.arrayBuffer());
