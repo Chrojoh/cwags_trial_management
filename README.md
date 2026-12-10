@@ -17,6 +17,7 @@ A full-featured web application for managing **C-WAGS (Canine-Work And GameS)** 
 - [Key Workflows](#key-workflows)
 - [Database Schema](#database-schema)
 - [Business Rules](#business-rules)
+- [Time-Zone Maintenance](#time-zone-maintenance)
 
 ---
 
@@ -354,3 +355,17 @@ NEXT_PUBLIC_SITE_URL=https://your-production-domain.com
 | Class order | All classes display in a canonical C-WAGS-defined order |
 | Fee waivers | Require a written reason; change is logged to the activity journal |
 | Balance formula | Opening Balance − Payments Received + Refunds Issued − Fees Waived |
+
+---
+
+## Time-Zone Maintenance
+
+Trial times belong to the **venue**, not to the secretary's computer or the visitor's location. Store each trial with an IANA time-zone identifier (for example, `America/Edmonton` or `America/Regina`), never a fixed UTC offset or a generic label such as “Mountain.”
+
+- Use the trial venue's zone for entry opening/closing, daily start times, seminar times, premiums, running orders, and public displays.
+- Do not substitute a similar U.S. zone: Canadian provincial and regional daylight-saving rules can differ.
+- Display a human-friendly venue-time label (for example, “Alberta Time”) while retaining the IANA identifier as the source of truth.
+- Calculate displayed trial times on the server where possible. Browser and operating-system time-zone databases may update on different schedules.
+- When time legislation changes, update the runtime time-zone data, review the selectable Canadian regions, and test a date immediately before and after the change. Existing trials should retain their local venue time.
+
+Current Canadian choices must include the appropriate regional exceptions where applicable (for example Saskatchewan, Newfoundland, Atlantic, Yukon, and B.C. regional practices), rather than assuming one rule applies to an entire province.

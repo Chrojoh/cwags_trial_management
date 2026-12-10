@@ -36,7 +36,7 @@ async function addAvailability(rounds: any[]) {
 async function addPublicSeminar(trialId: string, payload: any) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return payload
   const { data, error } = await getServiceRoleClient().from('trial_seminars')
-    .select('id,is_enabled,is_open,title,description,instructor_name,location,starts_at,ends_at,handler_capacity,audit_capacity,handler_fee,audit_fee,allow_guest_handlers,allow_guest_auditors,required_regular_runs,trial_discount')
+    .select('id,is_enabled,is_open,title,description,instructor_name,location,starts_at,ends_at,handler_capacity,audit_capacity,handler_fee,audit_fee,allow_guest_handlers,allow_guest_auditors,required_regular_runs,trial_discount,payment_instructions,cancellation_policy,refund_policy')
     .eq('trial_id', trialId).maybeSingle()
   if (error?.code === '42P01') return payload
   if (error) throw error
