@@ -183,6 +183,21 @@ const isRallyOrObedienceClass = (classType: string, className: string): boolean 
   return classType === 'rally' || className.toLowerCase().includes('obedience');
 };
 
+// Obedience 1 has no jump exercise. Keep heights available for all other
+// Rally, Obedience, and Games classes: a judge may use a jump in that day's course.
+const requiresJumpHeightForClass = (
+  classType?: string | null,
+  className?: string | null,
+  classLevel?: string | null,
+): boolean => {
+  const type = classType?.toLowerCase() || '';
+  if (!['rally', 'obedience', 'games'].includes(type)) return false;
+  if (type !== 'obedience') return true;
+
+  const levelMatch = `${className || ''} ${classLevel || ''}`.match(/(?:obedience|level)?\s*([1-5])\b/i);
+  return Number(levelMatch?.[1] || 1) !== 1;
+};
+
 // Updated display result function
 const getDisplayResult = (entry: ClassEntry, selectedClass: TrialClass | null): string => {
   // ✅ FIX: Normalize scores to always be an array with proper typing
@@ -2384,10 +2399,15 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         entry_status: shouldWaitlist ? 'waitlisted' : 'entered',
       };
 
-      // Add jump_height if applicable
+      // Obedience 1 has no jump exercise; other Rally, Obedience, and Games
+      // entries retain their selected height for a course that uses a jump.
       if (
         newEntryData.jump_height &&
-        ['rally', 'obedience', 'games'].includes(selectedClass.class_type?.toLowerCase() || '')
+        requiresJumpHeightForClass(
+          selectedClass.class_type,
+          selectedClass.class_name,
+          selectedClass.class_level,
+        )
       ) {
         insertData.jump_height = newEntryData.jump_height;
       }
@@ -4504,10 +4524,12 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                 </Select>
               </div>
 
-              {/* Jump Height - Only for Rally, Obedience, and Games */}
+              {/* Obedience 1 has no jump exercise; the other applicable classes retain this option. */}
               {selectedClass &&
-                ['rally', 'obedience', 'games'].includes(
-                  selectedClass.class_type?.toLowerCase() || ''
+                requiresJumpHeightForClass(
+                  selectedClass.class_type,
+                  selectedClass.class_name,
+                  selectedClass.class_level,
                 ) && (
                   <div>
                     <Label htmlFor="jump_height">Jump Height (inches) *</Label>
@@ -4528,7 +4550,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                       <option value="24">24"</option>
                     </select>
                     <p className="text-xs text-gray-500 mt-1">
-                      Required for Rally, Obedience, and Games classes
+                      Required for Rally, Games, and Obedience 2–5 classes
                     </p>
                   </div>
                 )}
@@ -4588,8 +4610,10 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                   (isDayOfEntryMode && dayOfEntryRoundIds.length === 0) ||
                   (selectedClass?.class_type?.toLowerCase() === 'games' &&
                     !selectedGamesSubclass) ||
-                  (['rally', 'obedience', 'games'].includes(
-                    selectedClass?.class_type?.toLowerCase() || ''
+                  (requiresJumpHeightForClass(
+                    selectedClass?.class_type,
+                    selectedClass?.class_name,
+                    selectedClass?.class_level,
                   ) &&
                     !newEntryData.jump_height)
                 }
