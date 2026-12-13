@@ -52,6 +52,7 @@ import {
 } from "@/lib/selectionStatus";
 import { formatEntryCountdown } from "@/lib/entryWindow";
 import { formatTrialDateTime } from "@/lib/timezone";
+import { formatRoundLabel } from "@/lib/roundLabels";
 
 // ============================================
 // INTERFACES
@@ -1064,7 +1065,7 @@ export default function PublicEntryForm() {
       if (requiresDivision(round?.trial_classes?.class_name)) {
         if (!formData.division_selections[roundId]) {
           const className = round?.trial_classes?.class_name || "Unknown";
-          missingDivisions.push(`${className} - Round ${round?.round_number}`);
+          missingDivisions.push(`${className} - ${formatRoundLabel(round?.round_number)}`);
         }
       }
     });
@@ -1268,11 +1269,11 @@ export default function PublicEntryForm() {
         .filter((roundId) => !waitlistedIds.has(roundId))
         .map((roundId) => {
           const round = trialRounds.find((item) => item.id === roundId);
-          return `${round?.trial_classes?.class_name || "Unknown class"}, Round ${round?.round_number || 1}`;
+          return `${round?.trial_classes?.class_name || "Unknown class"}, ${formatRoundLabel(round?.round_number)}`;
         });
       const waitlistedRounds = (entryResult.conflicts || []).map(
         (conflict: any) =>
-          `${conflict.class_name}, Round ${conflict.round_number} ` +
+          `${conflict.class_name}, ${formatRoundLabel(conflict.round_number)} ` +
           `(${conflict.occupied_places}/${conflict.max_entries} places filled)`,
       );
 
@@ -2159,8 +2160,7 @@ export default function PublicEntryForm() {
                   >
                     <div className="flex-1">
                       <div className="font-medium text-gray-900">
-                        {item?.className || "Unknown"} - Round{" "}
-                        {item?.roundNumber || 1}
+                        {item?.className || "Unknown"} - {formatRoundLabel(item?.roundNumber)}
                       </div>
                       {item?.isWaitlisted && (
                         <Badge className="mt-1 bg-yellow-100 text-yellow-900 border border-yellow-300">
@@ -3209,7 +3209,7 @@ export default function PublicEntryForm() {
                                             Judge: {round.judge_name || "TBA"}
                                           </div>
                                           <div className="text-sm text-gray-600">
-                                            Round {round.round_number}
+                                            {formatRoundLabel(round.round_number)}
                                           </div>
                                         </div>
                                       </div>

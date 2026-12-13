@@ -34,6 +34,7 @@ import { getClassOrder } from '@/lib/cwagsClassNames';
 import { buildLeagueResultsWorkbook } from '@/lib/leagueResultsWorkbook';
 import { isAbsentSelection, isActiveSelection, isScorableSelection } from '@/lib/selectionStatus';
 import { fetchAllPages, fetchInBatches } from '@/lib/supabasePagination';
+import { formatRoundLabel } from '@/lib/roundLabels';
 
 interface Trial {
   id: string;
@@ -1015,7 +1016,7 @@ export default function ClassSummaryPage() {
                               key={round.roundId}
                               className="border border-gray-300 px-3 py-2 text-center font-bold bg-orange-50 min-w-[100px] text-xs"
                             >
-                              Round {round.roundNumber}
+                              {formatRoundLabel(round.roundNumber)}
                             </th>
                           ))}
                         </tr>

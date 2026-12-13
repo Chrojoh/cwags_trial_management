@@ -17,6 +17,7 @@ import { Save, Check, ClipboardList, Rows3, UserPlus } from 'lucide-react';
 import { simpleTrialOperations } from '@/lib/trialOperationsSimple';
 import { isAbsentSelection, isScorableSelection } from '@/lib/selectionStatus';
 import { calculatePlacements, validateManualPlacements } from '@/lib/placementUtils';
+import { formatRoundLabel } from '@/lib/roundLabels';
 
 interface ScoreEntryPageProps {
   selectedClass: any;
@@ -554,15 +555,15 @@ export default function DigitalScoreEntry({
           <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
               <h2 className="text-xl font-bold">
-                {selectedClass?.class_name} — Round {selectedClass?.round_number} — Judge:{' '}
+                {selectedClass?.class_name} — {formatRoundLabel(selectedClass?.round_number)} — Judge:{' '}
                 {selectedClass?.judge_name}
               </h2>
               <p className="mt-1 text-sm text-gray-600">
                 {entryMode === 'score_sheet' && pairedRounds.length > 1
-                  ? `This sheet saves each completed row to its displayed round (Rounds ${pairedRounds
-                      .map((round) => round.round_number)
+                  ? `This sheet saves each completed row to its displayed round (${pairedRounds
+                      .map((round) => formatRoundLabel(round.round_number))
                       .join(' and ')}).`
-                  : `Completed rows save to Round ${selectedClass?.round_number}.`}{' '}
+                  : `Completed rows save to ${formatRoundLabel(selectedClass?.round_number)}.`}{' '}
                 Dogs remain in the saved running order.
               </p>
             </div>
@@ -753,7 +754,7 @@ export default function DigitalScoreEntry({
                         <tr key={sheetRow.key} className="bg-gray-100 text-gray-500">
                           {entryMode === 'score_sheet' && (
                             <td className="border border-gray-900 p-2 text-center text-sm font-bold">
-                              {sheetRow.roundNumber}
+                              {formatRoundLabel(sheetRow.roundNumber)}
                             </td>
                           )}
                           <td className="border p-2 font-mono text-sm">
@@ -764,7 +765,7 @@ export default function DigitalScoreEntry({
                             <div>{identityEntry.handlerName}</div>
                           </td>
                           <td className="border p-2 text-center text-sm font-semibold" colSpan={8}>
-                            Not entered in Round {sheetRow.roundNumber}
+                            Not entered in {formatRoundLabel(sheetRow.roundNumber)}
                           </td>
                         </tr>
                       );
@@ -1158,8 +1159,8 @@ export default function DigitalScoreEntry({
                 {saving
                   ? 'Saving…'
                   : entryMode === 'score_sheet' && pairedRounds.length > 1
-                    ? `Save Rounds ${pairedRounds.map((round) => round.round_number).join(' & ')}`
-                    : `Save Round ${selectedClass?.round_number}`}
+                    ? `Save ${pairedRounds.map((round) => formatRoundLabel(round.round_number)).join(' & ')}`
+                    : `Save ${formatRoundLabel(selectedClass?.round_number)}`}
               </Button>
             </div>
           </div>

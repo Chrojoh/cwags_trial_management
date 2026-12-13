@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PDFDocument, PDFPage, PDFFont, StandardFonts, rgb } from 'pdf-lib';
 import { getClassOrder } from '@/lib/cwagsClassNames';
+import { formatRoundLabel } from '@/lib/roundLabels';
 import type { TrialPremiumModel } from '@/types/trialPremium';
 
 const pageWidth = 612;
@@ -173,7 +174,7 @@ export async function createTrialPaperEntryPdf(model: TrialPremiumModel): Promis
     page.drawRectangle({ x: margin, y: rowTop - rowHeight, width: tableWidth, height: rowHeight, borderColor: lineColor, borderWidth: 0.6 });
     const boundaries = [classWidth, classWidth + judgeWidth, classWidth + judgeWidth + regularWidth];
     boundaries.forEach((offset) => page.drawLine({ start: { x: margin + offset, y: rowTop }, end: { x: margin + offset, y: rowTop - rowHeight }, thickness: 0.5, color: lineColor }));
-    const classLabel = `${selection.className} - Round ${selection.roundNumber}`;
+    const classLabel = `${selection.className} - ${formatRoundLabel(selection.roundNumber)}`;
     wrap(classLabel, bold, 8, classWidth - 8).slice(0, 2).forEach((line, index) => page.drawText(line, { x: margin + 4, y: rowTop - 14 - index * 10, size: 8, font: bold, color: dark }));
     wrap(selection.judgeName || 'TBA', font, 7.5, judgeWidth - 8).slice(0, 2).forEach((line, index) => page.drawText(line, { x: margin + classWidth + 4, y: rowTop - 14 - index * 10, size: 7.5, font, color: dark }));
     const regularX = margin + classWidth + judgeWidth;

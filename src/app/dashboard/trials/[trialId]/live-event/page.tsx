@@ -71,6 +71,7 @@ import {
   isWaitlistedSelection,
   isWithdrawnSelection,
 } from '@/lib/selectionStatus';
+import { formatRoundLabel } from '@/lib/roundLabels';
 
 interface Trial {
   id: string;
@@ -551,7 +552,7 @@ export default function LiveEventManagementPage() {
                       selectedClass?.id === round.id ? 'text-white' : 'text-gray-600'
                     }`}
                   >
-                    Round {round.round_number}:
+                    {formatRoundLabel(round.round_number)}:
                   </span>
                   <span className={selectedClass?.id === round.id ? 'text-white' : 'text-gray-700'}>
                     {round.judge_name || 'No Judge Assigned'}
@@ -2222,7 +2223,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
       window.dispatchEvent(new CustomEvent('dayOfEntryAdded'));
       alert(
         `${newEntryData.dog_call_name} added to ${addedRounds
-          .map((round: { roundNumber?: number }) => `Round ${round.roundNumber}`)
+          .map((round: { roundNumber?: number }) => formatRoundLabel(round.roundNumber))
           .join(', ')}.`
       );
     } catch (error) {
@@ -2906,7 +2907,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           if (missingPlans.length > 0) {
             setMissingObediencePlans(
               missingPlans.map(
-                (round) => `${round.class_name} — Round ${round.round_number || 1}`
+                (round) => `${round.class_name} — ${formatRoundLabel(round.round_number)}`
               )
             );
             return;
@@ -3058,7 +3059,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
         judgeName: cls.judge_name,
         classId: cls.class_id,
         roundId: cls.id,
-        columnHeader: `${abbreviateClassName(cls.class_name)} Round ${cls.round_number || 1}`,
+        columnHeader: `${abbreviateClassName(cls.class_name)} ${formatRoundLabel(cls.round_number)}`,
         entries: [],
       }));
 
@@ -3400,7 +3401,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
           entries.sort((a, b) => a.storedPosition - b.storedPosition);
 
           rows.push([ringName.trim()]);
-          rows.push([`${round.class_name} - Round ${round.round_number || 1}`]);
+          rows.push([`${round.class_name} - ${formatRoundLabel(round.round_number)}`]);
           rows.push([`Judge: ${round.judge_name || 'TBA'}`]);
           rows.push(['Running Order', 'Registration Number', 'Handler Name', 'Dog Name']);
           entries.forEach((entry, index) =>
@@ -3680,7 +3681,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                                       {cls.class_name}
                                       {cls.round_number && (
                                         <span className="ml-2 text-orange-600">
-                                          - Round {cls.round_number}
+                                    - {formatRoundLabel(cls.round_number)}
                                         </span>
                                       )}
                                     </h3>
@@ -3742,7 +3743,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                                 {cls.class_name}
                                 {cls.round_number && (
                                   <span className="ml-2 text-orange-600">
-                                    - Round {cls.round_number}
+                                  - {formatRoundLabel(cls.round_number)}
                                   </span>
                                 )}
                               </h3>
@@ -3857,7 +3858,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                     (() => {
                       const entriesByRound = classEntries.reduce(
                         (acc, entry) => {
-                          const roundKey = `Round ${entry.round_number}`;
+                          const roundKey = formatRoundLabel(entry.round_number);
                           if (!acc[roundKey]) acc[roundKey] = [];
                           acc[roundKey].push(entry);
                           return acc;
@@ -4137,7 +4138,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                       Round Capacity
                     </CardTitle>
                     <CardDescription>
-                      {selectedClass.class_name}, Round {selectedClass.round_number}
+                      {selectedClass.class_name}, {formatRoundLabel(selectedClass.round_number)}
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -4454,7 +4455,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                             )
                           }
                         />
-                        Round {round.round_number || 1}
+                        {formatRoundLabel(round.round_number)}
                         {round.judge_name ? ` — ${round.judge_name}` : ''}
                       </label>
                     ))}
@@ -4866,7 +4867,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                               className="rounded-md border border-blue-200 bg-white p-2"
                             >
                               <Label htmlFor={`rally-map-${round.id}`} className="text-xs">
-                                {round.class_name} - Round {round.round_number || 1}
+                                {round.class_name} - {formatRoundLabel(round.round_number)}
                               </Label>
                               <Input
                                 id={`rally-map-${round.id}`}
@@ -4987,7 +4988,7 @@ Increase this round's limit by 1 and promote ${entry.entries.dog_call_name}?`
                     className="flex flex-col gap-2 rounded border p-3 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <span className="font-medium">
-                      {round.class_name} — Round {round.round_number || 1}
+                      {round.class_name} — {formatRoundLabel(round.round_number)}
                     </span>
                     <select
                       className="h-10 rounded-md border border-gray-300 bg-white px-3"
