@@ -95,6 +95,9 @@ export default function TrialFinancialsPage() {
 
   const [trial, setTrial] = useState<any>(null);
   const [expenses, setExpenses] = useState<TrialExpense[]>([]);
+  // Preserve partially typed money such as "0." while the underlying expense
+  // remains a numeric value for totals and saving.
+  const [expenseAmountDrafts, setExpenseAmountDrafts] = useState<Record<string, string>>({});
   // Judge data for expense rows
   const [trialJudges, setTrialJudges] = useState<
     {
@@ -1285,18 +1288,34 @@ End of Report
                         ) : (
                           <div>
                             <Input
-                              type="number"
-                              step="0.01"
+                              type="text"
+                              inputMode="decimal"
+                              pattern="[0-9]*[.]?[0-9]*"
                               placeholder={
                                 expense.expense_category === 'Judge Fees' &&
                                 expense.paid_to === 'per_run'
                                   ? '$/run'
                                   : 'Amount'
                               }
-                              value={expense.amount || ''}
-                              onChange={(e) =>
-                                updateExpense(index, 'amount', parseFloat(e.target.value) || 0)
+                              value={
+                                expenseAmountDrafts[expense.id || `new-${index}`] ??
+                                (expense.amount ? String(expense.amount) : '')
                               }
+                              onChange={(event) => {
+                                const rawValue = event.target.value;
+                                if (rawValue !== '' && !/^\d*(?:\.\d{0,2})?$/.test(rawValue)) return;
+                                const draftKey = expense.id || `new-${index}`;
+                                setExpenseAmountDrafts((current) => ({ ...current, [draftKey]: rawValue }));
+                                updateExpense(index, 'amount', rawValue === '' ? 0 : Number(rawValue) || 0);
+                              }}
+                              onBlur={() => {
+                                const draftKey = expense.id || `new-${index}`;
+                                setExpenseAmountDrafts((current) => {
+                                  const next = { ...current };
+                                  delete next[draftKey];
+                                  return next;
+                                });
+                              }}
                             />
                             {expense.expense_category === 'Judge Fees' &&
                               expense.paid_to === 'per_run' &&
