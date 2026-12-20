@@ -71,7 +71,7 @@ export async function GET(
       const name = round.judge_name?.trim();
       if (!name) return;
       const count = (selectionsByRound.get(round.id) || []).filter(
-        (selection) => selection.entry_type?.toLowerCase() !== 'feo' && isBillableSelection(selection.entry_status)
+        (selection) => isBillableSelection(selection.entry_status)
       ).length;
       judgeRuns.set(name, (judgeRuns.get(name) || 0) + count);
     });

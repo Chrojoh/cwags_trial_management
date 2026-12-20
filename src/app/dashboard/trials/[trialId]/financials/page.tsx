@@ -88,6 +88,49 @@ const PAYMENT_METHODS = [
   'Other',
 ];
 
+type TrialJudgeRunCount = {
+  name: string;
+  runsJudged: number;
+};
+
+/**
+ * Existing Judge Fees marked "Per Run" are operating costs, not fixed costs.
+ * Until the optional per-class-rate feature is ready, allocate their actual
+ * total across all judged runs as a weighted trial average for break-even.
+ */
+function calculatePerRunJudgeCosts(
+  expenses: TrialExpense[],
+  trialJudges: TrialJudgeRunCount[],
+) {
+  const normaliseJudgeName = (name: string | null | undefined) =>
+    (name || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  const ratesByJudge = new Map<string, number>();
+  expenses
+    .filter((expense) => expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run')
+    .forEach((expense) => {
+      const name = normaliseJudgeName(expense.description);
+      if (!name) return;
+      ratesByJudge.set(name, (ratesByJudge.get(name) || 0) + (expense.amount || 0));
+    });
+  const configuredRateAverage = ratesByJudge.size > 0
+    ? [...ratesByJudge.values()].reduce((total, rate) => total + rate, 0) / ratesByJudge.size
+    : 0;
+  let totalCost = 0;
+  let matchedJudgeRuns = 0;
+  trialJudges.forEach((judge) => {
+    const rate = ratesByJudge.get(normaliseJudgeName(judge.name));
+    if (rate === undefined) return;
+    totalCost += rate * judge.runsJudged;
+    matchedJudgeRuns += judge.runsJudged;
+  });
+  const totalJudgedRuns = trialJudges.reduce((total, judge) => total + judge.runsJudged, 0);
+  return {
+    totalCost,
+    totalJudgedRuns,
+    averagePerRun: matchedJudgeRuns > 0 ? totalCost / matchedJudgeRuns : configuredRateAverage,
+  };
+}
+
 export default function TrialFinancialsPage() {
   const params = useParams();
   const router = useRouter();
@@ -99,12 +142,7 @@ export default function TrialFinancialsPage() {
   // remains a numeric value for totals and saving.
   const [expenseAmountDrafts, setExpenseAmountDrafts] = useState<Record<string, string>>({});
   // Judge data for expense rows
-  const [trialJudges, setTrialJudges] = useState<
-    {
-      name: string;
-      runsJudged: number;
-    }[]
-  >([]);
+  const [trialJudges, setTrialJudges] = useState<TrialJudgeRunCount[]>([]);
   const [competitors, setCompetitors] = useState<CompetitorFinancial[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -871,18 +909,15 @@ export default function TrialFinancialsPage() {
   const exportBreakEvenAnalysis = () => {
     const totalFixedCosts = expenses.reduce((sum, expense) => {
       if (expense.paid_to === 'waived') return sum;
-      if (expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run') {
-        const runs =
-          trialJudges.find((judge) => judge.name === expense.description)?.runsJudged || 0;
-        return sum + (expense.amount || 0) * runs;
-      }
+      if (expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run') return sum;
       return sum + (expense.amount || 0);
     }, 0);
+    const judgeRunCosts = calculatePerRunJudgeCosts(expenses, trialJudges);
 
     const regularNetPerRun =
-      breakEvenData.regular_entry_fee - breakEvenData.regular_cwags_fee;
+      breakEvenData.regular_entry_fee - breakEvenData.regular_cwags_fee - judgeRunCosts.averagePerRun;
 
-    const feoNetPerRun = breakEvenData.feo_entry_fee;
+    const feoNetPerRun = breakEvenData.feo_entry_fee - judgeRunCosts.averagePerRun;
 
     // Calculate current status
     const runSummary = summarizeRunAccounting(competitors);
@@ -895,7 +930,9 @@ export default function TrialFinancialsPage() {
       runSummary,
       breakEvenData.regular_cwags_fee
     );
-    const totalCostsToCover = totalFixedCosts + waivedCwagsCost;
+    const waivedJudgeCost =
+      (totalWaivedRegular + totalWaivedFeo) * judgeRunCosts.averagePerRun;
+    const totalCostsToCover = totalFixedCosts + waivedCwagsCost + waivedJudgeCost;
     const currentRevenue = totalPaidRuns * regularNetPerRun + totalFeoRuns * feoNetPerRun;
     const currentNetIncome = currentRevenue - totalCostsToCover;
 
@@ -918,17 +955,21 @@ ${expenses
   )
   .join('\n')}
 ───────────────────────────────────────────────────────────
-TOTAL EXPENSES:       $${totalFixedCosts.toFixed(2)}
+FIXED EXPENSES:       $${totalFixedCosts.toFixed(2)}
+Judge cost per run:   $${judgeRunCosts.averagePerRun.toFixed(2)} weighted average
 Waived-run C-WAGS:    $${waivedCwagsCost.toFixed(2)} (${totalWaivedRegular} actual waived regular runs)
+Waived-run judge cost:$${waivedJudgeCost.toFixed(2)} (${totalWaivedRegular + totalWaivedFeo} waived runs)
 TOTAL COST TO COVER:  $${totalCostsToCover.toFixed(2)}
 
 ENTRY FEE STRUCTURE
 ───────────────────────────────────────────────────────────
 Regular Entry Fee:    $${breakEvenData.regular_entry_fee.toFixed(2)}
   - C-WAGS Fee:       $${breakEvenData.regular_cwags_fee.toFixed(2)}
+  - Judge Fee:        $${judgeRunCosts.averagePerRun.toFixed(2)} weighted average
   NET PER RUN:        $${regularNetPerRun.toFixed(2)}
 
 FEO Entry Fee:        $${breakEvenData.feo_entry_fee.toFixed(2)}
+  - Judge Fee:        $${judgeRunCosts.averagePerRun.toFixed(2)} weighted average
   NET PER RUN:        $${feoNetPerRun.toFixed(2)}
 
 BREAK-EVEN CALCULATION
@@ -973,6 +1014,7 @@ End of Report
   // Auto-calculate C-WAGS fee across ALL regular runs (paid + waived)
   const allRegularRuns = summarizeRunAccounting(competitors).allRegularRuns;
   const cwagsFeeTotal = allRegularRuns * (breakEvenData.regular_cwags_fee || 0);
+  const perRunJudgeCosts = calculatePerRunJudgeCosts(expenses, trialJudges);
   // Calculate totals //
   const totals = {
     totalExpenses:
@@ -1806,34 +1848,27 @@ End of Report
                 <CardTitle>Fixed Costs</CardTitle>
                 <CardDescription>
                   Auto-pulled from your Trial Expenses — these are your known costs before entries
-                  are counted. C-WAGS fees are excluded here because they are calculated per run
-                  below.
+                  are counted. C-WAGS fees and Judge Fees marked Per Run are excluded here because
+                  they are calculated with each run below.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {expenses.length === 0 ? (
+                {expenses.filter((expense) => !(expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run')).length === 0 ? (
                   <p className="text-sm text-gray-500 italic">
-                    No expenses added yet. Add expenses in the Expenses & Payments tab.
+                    No fixed expenses added yet. Per-run costs are shown with Entry Fee Configuration.
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {expenses.map((expense, index) => (
+                    {expenses
+                      .filter((expense) => !(expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run'))
+                      .map((expense, index) => (
                       <div key={index} className="flex justify-between text-sm">
                         <span className="text-gray-600">
                           {expense.expense_category}
                           {expense.description ? ` — ${expense.description}` : ''}
                         </span>
                         <span className="font-semibold">
-                          $
-                          {(expense.expense_category === 'Judge Fees' &&
-                          expense.paid_to === 'per_run'
-                            ? (expense.amount || 0) *
-                              (trialJudges.find((j) => j.name === expense.description)
-                                ?.runsJudged || 0)
-                            : expense.paid_to === 'waived'
-                              ? 0
-                              : expense.amount || 0
-                          ).toFixed(2)}
+                          ${`${(expense.paid_to === 'waived' ? 0 : expense.amount || 0).toFixed(2)}`}
                         </span>
                       </div>
                     ))}
@@ -1843,14 +1878,7 @@ End of Report
                         $
                         {expenses
                           .reduce((sum, e) => {
-                            if (e.expense_category === 'Judge Fees' && e.paid_to === 'per_run') {
-                              return (
-                                sum +
-                                (e.amount || 0) *
-                                  (trialJudges.find((j) => j.name === e.description)?.runsJudged ||
-                                    0)
-                              );
-                            }
+                            if (e.expense_category === 'Judge Fees' && e.paid_to === 'per_run') return sum;
                             if (e.paid_to === 'waived') return sum;
                             return sum + (e.amount || 0);
                           }, 0)
@@ -1921,19 +1949,38 @@ End of Report
                   </div>
                 </div>
 
+                {expenses.some((expense) => expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run') && (
+                  <div className="mt-4 rounded border border-blue-200 bg-blue-50 p-3 text-sm">
+                    <p className="font-semibold text-blue-900">Per-run judge costs</p>
+                    <p className="mt-1 text-blue-800">
+                      These are operating costs alongside the C-WAGS fee, not fixed expenses. They
+                      are deducted from each run&apos;s contribution in Break-Even Analysis.
+                    </p>
+                    <div className="mt-2 space-y-1 text-blue-900">
+                      {expenses
+                        .filter((expense) => expense.expense_category === 'Judge Fees' && expense.paid_to === 'per_run')
+                        .map((expense) => (
+                          <div key={expense.id || `${expense.description}-${expense.amount}`} className="flex justify-between gap-4">
+                            <span>{expense.description || 'Judge'}</span>
+                            <span className="font-semibold">${(expense.amount || 0).toFixed(2)}/run</span>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Net per run preview */}
                 {breakEvenData.regular_entry_fee > 0 && (
                   <div className="mt-4 p-3 bg-gray-50 rounded border text-sm">
                     <span className="text-gray-600">Net per paid run: </span>
                     <span className="font-semibold">
                       ${breakEvenData.regular_entry_fee.toFixed(2)} entry − $
-                      {breakEvenData.regular_cwags_fee.toFixed(2)} C-WAGS =
+                      {breakEvenData.regular_cwags_fee.toFixed(2)} C-WAGS − $
+                      {perRunJudgeCosts.averagePerRun.toFixed(2)} judge =
                     </span>
                     <span className="font-bold text-green-700 ml-1">
                       $
-                      {(breakEvenData.regular_entry_fee - breakEvenData.regular_cwags_fee).toFixed(
-                        2
-                      )}
+                      {(breakEvenData.regular_entry_fee - breakEvenData.regular_cwags_fee - perRunJudgeCosts.averagePerRun).toFixed(2)}
                     </span>
                   </div>
                 )}
@@ -1951,30 +1998,33 @@ End of Report
               <CardContent>
                 {(() => {
                   const fixedCosts = expenses.reduce((sum, e) => {
-                    if (e.expense_category === 'Judge Fees' && e.paid_to === 'per_run') {
-                      return (
-                        sum +
-                        (e.amount || 0) *
-                          (trialJudges.find((j) => j.name === e.description)?.runsJudged || 0)
-                      );
-                    }
+                    if (e.expense_category === 'Judge Fees' && e.paid_to === 'per_run') return sum;
                     if (e.paid_to === 'waived') return sum;
                     return sum + (e.amount || 0);
                   }, 0);
+                  const judgeRunCosts = calculatePerRunJudgeCosts(expenses, trialJudges);
 
                   const runSummary = summarizeRunAccounting(competitors);
                   const actualWaivedRegularRuns = runSummary.waivedRegularRuns;
+                  const actualWaivedFeoRuns = runSummary.waivedFeoRuns;
                   const waivedBurden = calculateWaivedRegularCwagsCost(
                     runSummary,
                     breakEvenData.regular_cwags_fee
                   );
-                  const totalTocover = fixedCosts + waivedBurden;
+                  const waivedJudgeBurden =
+                    (actualWaivedRegularRuns + actualWaivedFeoRuns) * judgeRunCosts.averagePerRun;
+                  const totalTocover = fixedCosts + waivedBurden + waivedJudgeBurden;
                   const netPerRun =
-                    breakEvenData.regular_entry_fee - breakEvenData.regular_cwags_fee;
+                    breakEvenData.regular_entry_fee -
+                    breakEvenData.regular_cwags_fee -
+                    judgeRunCosts.averagePerRun;
                   const breakEvenRuns = netPerRun > 0 ? Math.ceil(totalTocover / netPerRun) : 0;
 
                   const totalPaidRuns = runSummary.paidRegularRuns;
-                  const currentRevenue = totalPaidRuns * netPerRun;
+                  const totalPaidFeoRuns = runSummary.paidFeoRuns;
+                  const currentRevenue =
+                    totalPaidRuns * netPerRun +
+                    totalPaidFeoRuns * (breakEvenData.feo_entry_fee - judgeRunCosts.averagePerRun);
                   const currentNetIncome = currentRevenue - totalTocover;
                   const isConfigured =
                     Number(breakEvenData.regular_entry_fee) > 0 &&
@@ -1991,23 +2041,36 @@ End of Report
                         </div>
                         <div className="flex justify-between">
                           <span className="text-gray-600">
+                            Per-run judge cost (weighted average; excluded from fixed costs):
+                          </span>
+                          <span>${judgeRunCosts.averagePerRun.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-gray-600">
                             + C-WAGS Fee on Waived Regular Runs ({actualWaivedRegularRuns} runs × $
                             {breakEvenData.regular_cwags_fee.toFixed(2)}):
                           </span>
                           <span className="text-red-600">+${waivedBurden.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-gray-600">
+                            + Judge cost on waived runs ({actualWaivedRegularRuns + actualWaivedFeoRuns} runs):
+                          </span>
+                          <span className="text-red-600">+${waivedJudgeBurden.toFixed(2)}</span>
                         </div>
                         <div className="flex justify-between border-t pt-2 font-bold">
                           <span>= Total to Cover:</span>
                           <span>${totalTocover.toFixed(2)}</span>
                         </div>
                         <div className="text-xs text-gray-500 font-sans">
-                          Waived runs are counted automatically from accepted entries. FEO runs are
-                          not charged a C-WAGS fee.
+                          Per-run judge fees are taken out of each run&apos;s contribution. Flat judge
+                          fees remain fixed expenses. FEO runs have no C-WAGS fee but do include the
+                          weighted judge cost.
                         </div>
                         <div className="flex justify-between">
                           <span className="text-gray-600">
-                            ÷ Net per paid run (${breakEvenData.regular_entry_fee.toFixed(2)} − $
-                            {breakEvenData.regular_cwags_fee.toFixed(2)}):
+                            ÷ Net per paid Regular run (${breakEvenData.regular_entry_fee.toFixed(2)} − $
+                            {breakEvenData.regular_cwags_fee.toFixed(2)} C-WAGS − ${judgeRunCosts.averagePerRun.toFixed(2)} judge):
                           </span>
                           <span>${netPerRun.toFixed(2)}</span>
                         </div>
