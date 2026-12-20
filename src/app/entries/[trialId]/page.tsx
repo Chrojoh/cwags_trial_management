@@ -2203,7 +2203,7 @@ export default function PublicEntryForm() {
 
               {/* Total */}
               <div className="mt-4 pt-4 border-t border-gray-200">
-                {seminarFee > 0 && <><div className="flex justify-between text-sm"><span>Seminar ({formData.seminar_seat_type === 'handler' ? 'handler space' : 'audit space'})</span><span>${seminarFee.toFixed(2)}</span></div>{seminarDiscount > 0 && <div className="flex justify-between text-sm text-green-700"><span>Handler package discount</span><span>-${seminarDiscount.toFixed(2)}</span></div>}</>}
+                {seminarFee > 0 && <><div className="flex justify-between text-sm"><span>Seminar ({formData.seminar_seat_type === 'handler' ? 'handler space' : 'audit space'})</span><span>${seminarFee.toFixed(2)}</span></div>{seminarDiscount > 0 && <div className="flex justify-between text-sm text-green-700"><span>One-time handler package discount (not per run)</span><span>-${seminarDiscount.toFixed(2)}</span></div>}</>}
                 <div className="flex justify-between items-center">
                   <span className="font-semibold text-gray-900">
                     Total Entry Fee:
@@ -2225,7 +2225,7 @@ export default function PublicEntryForm() {
                       <div className="mt-1 flex justify-between gap-4"><span>Seminar registration</span><span>${confirmedPricing.seminarFee.toFixed(2)}</span></div>
                     )}
                     {confirmedPricing.seminarDiscount > 0 && (
-                      <div className="mt-1 flex justify-between gap-4"><span>Seminar package discount</span><span>-${confirmedPricing.seminarDiscount.toFixed(2)}</span></div>
+                      <div className="mt-1 flex justify-between gap-4"><span>One-time seminar package discount (not per run)</span><span>-${confirmedPricing.seminarDiscount.toFixed(2)}</span></div>
                     )}
                   </div>
                 )}
@@ -2504,7 +2504,7 @@ export default function PublicEntryForm() {
                   {formData.seminar_seat_type === 'audit' ? 'Selected: Audit space' : 'Audit space'}{seminar.audit_spots_remaining !== null && seminar.audit_spots_remaining !== undefined ? ` · ${seminar.audit_spots_remaining} available` : ''}
                 </Button>
               </div>}
-              {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type==='handler' ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for the trial discount.` : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the run-based trial discount.`}</p>}
+              {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type==='handler' ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for one flat package discount against the combined seminar and trial-entry total — it is not a discount per run.` : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the one-time, run-based package discount.`}</p>}
               <p className="text-xs text-slate-600">The final package total is confirmed after submission, because qualifying regular runs are counted across this handler’s entries.</p>
             </CardContent>
           </Card>
