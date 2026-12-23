@@ -11,6 +11,7 @@ import {
 import { fetchAllPages } from '@/lib/supabasePagination';
 import { compareDateOnly } from '@/lib/dateOnly';
 import { validateTrialRoundSequence } from '@/lib/trialRoundSequence';
+import { resolveFinancialOwnerKeys } from '@/lib/financialOwnerIdentity';
 const supabase = getSupabaseBrowser();
 export interface TrialData {
   id?: string;
@@ -2358,16 +2359,45 @@ export const simpleTrialOperations = {
         }
       });
 
+      // Payments are entered against a handler account and can be attached to
+      // only one of that handler's dog entries. Counting each row's persisted
+      // payment_status therefore marks the paying dog as overpaid and its
+      // sibling dog as pending, even when the handler's combined balance is
+      // exactly zero.  Keep the entry/status cards per dog, but derive the
+      // Paid card from the same handler-level balance used by Financial
+      // Summary.
+      const ownerKeys = resolveFinancialOwnerKeys(entriesResult.data || []);
+      const ownerBalances = new Map<string, { owed: number; paid: number }>();
+      (entriesResult.data || []).forEach((entry: any) => {
+        if (entry.fees_waived) return;
+        const ownerKey = ownerKeys.get(entry.id) || `entry:${entry.id}`;
+        const current = ownerBalances.get(ownerKey) || { owed: 0, paid: 0 };
+        current.owed += Number(entry.amount_owed ?? entry.total_fee ?? 0);
+        current.paid += Number(entry.amount_paid || 0);
+        ownerBalances.set(ownerKey, current);
+      });
+      const settledOwnerKeys = new Set(
+        [...ownerBalances.entries()]
+          .filter(([, balance]) => balance.owed > 0 && balance.paid >= balance.owed - 0.005)
+          .map(([ownerKey]) => ownerKey)
+      );
+      const paidEntryCount = nonFeoEntries.filter((entry: any) =>
+        !entry.fees_waived && settledOwnerKeys.has(ownerKeys.get(entry.id) || `entry:${entry.id}`)
+      ).length;
+
       const stats = {
         total: nonFeoEntries.length,
         byStatus: nonFeoEntries.reduce((acc: any, entry: any) => {
           acc[entry.entry_status] = (acc[entry.entry_status] || 0) + 1;
           return acc;
         }, {}),
-        byPayment: nonFeoEntries.reduce((acc: any, entry: any) => {
+        byPayment: {
+          ...nonFeoEntries.reduce((acc: any, entry: any) => {
           acc[entry.payment_status] = (acc[entry.payment_status] || 0) + 1;
           return acc;
-        }, {}),
+          }, {}),
+          paid: paidEntryCount,
+        },
       };
 
       console.log('Entry statistics (excluding FEO):', stats);

@@ -851,7 +851,7 @@ export default function TrialEntriesPage() {
               <div className="text-2xl font-bold text-purple-600">
                 {entryStats.byPayment?.paid || 0}
               </div>
-              <div className="text-sm text-gray-600">Paid</div>
+              <div className="text-sm text-gray-600">Paid Entries</div>
             </CardContent>
           </Card>
         </div>
