@@ -317,7 +317,7 @@ export async function POST(
 
     let existingEntryQuery = db
       .from('entries')
-      .select('id,entry_status,fees_waived,amount_paid,submitted_at,handler_email')
+      .select('id,entry_status,fees_waived,amount_paid,total_fee,submitted_at,handler_email')
       .eq('trial_id', trialId);
     existingEntryQuery = pendingRegistration
       ? existingEntryQuery.eq('registration_pending', true).eq('cwags_number', cwagsNumber)
@@ -361,12 +361,11 @@ export async function POST(
         .eq('entry_id', primary.id);
       if (beforeError) throw beforeError;
       const beforeClasses = mapSnapshotClasses(beforeSelections || []);
-      const beforeFee = beforeClasses.reduce(
-        (sum, selection) => inactive.has(String(selection.entry_status).toLowerCase())
-          ? sum
-          : sum + Number(selection.fee || 0),
-        0
-      );
+      // The saved entry total is authoritative here.  Re-adding raw selection
+      // prices would omit handler-wide seminar/package discounts and make the
+      // Activity Journal claim a higher "before" fee than the competitor was
+      // actually assessed.
+      const beforeFee = Number(primary.total_fee || 0);
       beforeSnapshot = {
         total_fee: beforeFee,
         class_count: beforeClasses.length,
