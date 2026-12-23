@@ -15,6 +15,23 @@ test('gives one free highest-priced active run in each class then halves the rem
   assert.equal(result.thresholdMet, true);
 });
 
+test('treats the same named class on different trial days as one free-class group', () => {
+  const twoDaySelections = [
+    { id: 'patrol-day-1', classId: 'patrol-1', className: 'Patrol 1', fee: 25, status: 'entered' },
+    { id: 'patrol-day-2', classId: 'patrol-1', className: 'Patrol 1', fee: 25, status: 'entered' },
+    { id: 'ranger-day-1', classId: 'ranger-1', className: 'Ranger 1', fee: 25, status: 'entered' },
+    { id: 'ranger-day-2', classId: 'ranger-1', className: 'Ranger 1', fee: 25, status: 'entered' },
+  ];
+  const result = calculateSeminarPackagePricing(
+    { ...offer, eligibleRoundCount: 4 },
+    twoDaySelections,
+  );
+  assert.equal(result.freeClassDiscount, 50);
+  assert.equal(result.thresholdDiscount, 25);
+  assert.equal(result.totalDiscount, 75);
+  assert.deepEqual(result.freeSelectionIds, ['patrol-day-1', 'ranger-day-1']);
+});
+
 test('removes the 50 percent portion when a drop leaves fewer active runs than the current offered-round count', () => {
   const result = calculateSeminarPackagePricing(offer, nineRuns.slice(0, 8));
   assert.equal(result.freeClassDiscount, 60);

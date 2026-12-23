@@ -109,6 +109,8 @@ interface ConfirmedPricing {
   variableDiscount: number;
   seminarFee: number;
   seminarDiscount: number;
+  amountPaid: number;
+  paymentStatus: string;
   appliedDeals: Array<{ id?: string; name?: string; discount?: number }>;
 }
 
@@ -2257,14 +2259,32 @@ export default function PublicEntryForm() {
             </div>
 
             {/* Payment Status */}
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-              <p className="text-sm text-yellow-900">
-                <strong>Payment Status:</strong> Pending
-              </p>
-              <p className="text-xs text-yellow-700 mt-1">
-                Please contact the trial secretary for payment instructions.
-              </p>
-            </div>
+            {(() => {
+              const amountPaid = Number(confirmedPricing?.amountPaid || 0);
+              const paymentStatus = confirmedPricing?.paymentStatus || "pending";
+              const isPaid = paymentStatus === "paid" || (confirmedTotalFee !== null && amountPaid >= confirmedTotalFee);
+              const isWaived = paymentStatus === "waived";
+              const isOverpaid = paymentStatus === "overpaid" || (confirmedTotalFee !== null && amountPaid > confirmedTotalFee);
+              const statusLabel = isOverpaid ? "Overpaid" : isWaived ? "Waived" : isPaid ? "Paid" : "Pending";
+              const statusClass = isOverpaid
+                ? "bg-blue-50 border-blue-200 text-blue-900"
+                : isWaived
+                  ? "bg-purple-50 border-purple-200 text-purple-900"
+                  : isPaid
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-yellow-50 border-yellow-200 text-yellow-900";
+              return (
+                <div className={`border rounded-lg p-4 ${statusClass}`}>
+                  <p className="text-sm">
+                    <strong>Payment Status:</strong> {statusLabel}
+                  </p>
+                  {amountPaid > 0 && <p className="text-xs mt-1">Recorded payments: ${amountPaid.toFixed(2)}</p>}
+                  {!isPaid && !isWaived && !isOverpaid && (
+                    <p className="text-xs mt-1">Please contact the trial secretary for payment instructions.</p>
+                  )}
+                </div>
+              );
+            })()}
 
             <Button onClick={() => window.location.reload()} className="w-full">
               Submit Another Entry
