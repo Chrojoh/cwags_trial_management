@@ -670,7 +670,21 @@ export async function POST(
         throw seatError;
       }
       seminar = { ...seminar, ...seat };
+
     }
+
+    // Always reconcile the opt-in package after a saved selection change.
+    // The server function returns without writing anything when this trial has
+    // no enabled package, so ordinary and historical trials are unaffected.
+    // Keeping it outside the new-seminar branch also covers later edits,
+    // including a dropped round after the competitor already registered for
+    // the seminar.
+    const { data: classBundle, error: classBundleError } = await db.rpc(
+      'recalculate_handler_seminar_class_bundle',
+      { p_trial_id: trialId, p_handler_key: handlerKey },
+    );
+    if (classBundleError && classBundleError.code !== '42883') throw classBundleError;
+    if (!classBundleError && seminar) seminar = { ...seminar, class_bundle: classBundle };
 
     // Variable deals are optional until their migration is installed. When they
     // are present, pricing is recalculated on the server from the saved rows,
@@ -681,6 +695,8 @@ export async function POST(
       appliedDeals: unknown[];
       seminarFee: number;
       seminarDiscount: number;
+      amountPaid: number;
+      paymentStatus: string;
     } | null = null;
     const { error: pricingError } = await db.rpc('recalculate_handler_variable_pricing', {
       p_trial_id: trialId,
@@ -690,7 +706,7 @@ export async function POST(
     if (!pricingError) {
       const { data: refreshedEntry, error: refreshedEntryError } = await db
         .from('entries')
-        .select('total_fee,variable_discount,applied_pricing_deals,seminar_fee,seminar_discount')
+        .select('total_fee,variable_discount,applied_pricing_deals,seminar_fee,seminar_discount,amount_paid,payment_status')
         .eq('id', entryId)
         .single();
       if (refreshedEntryError) throw refreshedEntryError;
@@ -702,6 +718,8 @@ export async function POST(
           : [],
         seminarFee: Number(refreshedEntry?.seminar_fee || 0),
         seminarDiscount: Number(refreshedEntry?.seminar_discount || 0),
+        amountPaid: Number(refreshedEntry?.amount_paid || 0),
+        paymentStatus: String(refreshedEntry?.payment_status || 'pending'),
       };
     }
 

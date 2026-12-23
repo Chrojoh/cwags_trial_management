@@ -83,6 +83,10 @@ interface SeminarOffer {
   audit_fee?: number | null;
   handler_spots_remaining?: number | null;
   audit_spots_remaining?: number | null;
+  class_bundle_enabled?: boolean;
+  class_bundle_qualification_mode?: "all_eligible_rounds" | "minimum_runs";
+  class_bundle_required_runs?: number;
+  class_bundle_remaining_percent?: number;
 }
 
 interface PublicPricingDeal {
@@ -2012,7 +2016,27 @@ export default function PublicEntryForm() {
       0,
     );
     const seminarFee = formData.seminar_requested && seminar?.is_open ? Number((formData.seminar_seat_type === 'handler' ? (seminar as any).handler_fee : (seminar as any).audit_fee) || 0) : 0;
-    const seminarDiscount = formData.seminar_requested && formData.seminar_seat_type === 'handler' && selectedClassDetails.filter(item => !item.isWaitlisted && item.entryType === 'Regular').length >= Number(seminar?.required_regular_runs || 1) ? Number(seminar?.trial_discount || 0) : 0;
+    const activeSeminarRuns = selectedClassDetails.filter((item) => !item.isWaitlisted);
+    const classBundleEnabled = formData.seminar_requested && formData.seminar_seat_type === 'handler' && seminar?.class_bundle_enabled === true;
+    const highestRunByClass = new Map<string, number>();
+    activeSeminarRuns.forEach((item) => {
+      highestRunByClass.set(item.className, Math.max(highestRunByClass.get(item.className) || 0, Number(item.fee || 0)));
+    });
+    const freeClassRunDiscount = classBundleEnabled
+      ? Array.from(highestRunByClass.values()).reduce((sum, fee) => sum + fee, 0)
+      : 0;
+    const eligibleRoundCount = trialRounds.length;
+    const thresholdMet = seminar?.class_bundle_qualification_mode === 'minimum_runs'
+      ? activeSeminarRuns.length >= Number(seminar.class_bundle_required_runs || 1)
+      : activeSeminarRuns.length >= eligibleRoundCount;
+    const remainingRunDiscount = classBundleEnabled && thresholdMet
+      ? Math.max(0, runTotal - freeClassRunDiscount) * (Number(seminar?.class_bundle_remaining_percent || 0) / 100)
+      : 0;
+    const seminarDiscount = classBundleEnabled
+      ? freeClassRunDiscount + remainingRunDiscount
+      : formData.seminar_requested && formData.seminar_seat_type === 'handler' && activeSeminarRuns.filter(item => item.entryType === 'Regular').length >= Number(seminar?.required_regular_runs || 1)
+        ? Number(seminar?.trial_discount || 0)
+        : 0;
     const calculatedTotalFee = runTotal + seminarFee - seminarDiscount;
     const totalFee = confirmedTotalFee ?? calculatedTotalFee;
 
@@ -2203,7 +2227,7 @@ export default function PublicEntryForm() {
 
               {/* Total */}
               <div className="mt-4 pt-4 border-t border-gray-200">
-                {seminarFee > 0 && <><div className="flex justify-between text-sm"><span>Seminar ({formData.seminar_seat_type === 'handler' ? 'handler space' : 'audit space'})</span><span>${seminarFee.toFixed(2)}</span></div>{seminarDiscount > 0 && <div className="flex justify-between text-sm text-green-700"><span>One-time handler package discount (not per run)</span><span>-${seminarDiscount.toFixed(2)}</span></div>}</>}
+                {seminarFee > 0 && <><div className="flex justify-between text-sm"><span>Seminar ({formData.seminar_seat_type === 'handler' ? 'handler space' : 'audit space'})</span><span>${seminarFee.toFixed(2)}</span></div>{seminarDiscount > 0 && <div className="flex justify-between text-sm text-green-700"><span>{classBundleEnabled ? 'Seminar class-package discount' : 'One-time handler package discount (not per run)'}</span><span>-${seminarDiscount.toFixed(2)}</span></div>}</>}
                 <div className="flex justify-between items-center">
                   <span className="font-semibold text-gray-900">
                     Total Entry Fee:
@@ -2504,7 +2528,11 @@ export default function PublicEntryForm() {
                   {formData.seminar_seat_type === 'audit' ? 'Selected: Audit space' : 'Audit space'}{seminar.audit_spots_remaining !== null && seminar.audit_spots_remaining !== undefined ? ` · ${seminar.audit_spots_remaining} available` : ''}
                 </Button>
               </div>}
-              {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type==='handler' ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for one flat package discount against the combined seminar and trial-entry total — it is not a discount per run.` : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the one-time, run-based package discount.`}</p>}
+              {formData.seminar_requested && <p className="text-sm text-slate-700">{formData.seminar_seat_type === 'handler'
+                ? seminar.class_bundle_enabled
+                  ? `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. One active round in each class is free. When you enter every currently offered trial round (FEO counts), ${Number(seminar.class_bundle_remaining_percent || 0)}% is taken off the remaining active run fees. Dropping a round removes that percentage portion before any refund is tracked.`
+                  : `Handler space: $${Number((seminar as any).handler_fee || 0).toFixed(2)}. Enter ${seminar.required_regular_runs} or more regular runs across all dogs to qualify for one flat package discount against the combined seminar and trial-entry total — it is not a discount per run.`
+                : `Audit space: $${Number((seminar as any).audit_fee || 0).toFixed(2)}. Audit spaces do not qualify for the handler class-package discount.`}</p>}
               <p className="text-xs text-slate-600">The final package total is confirmed after submission, because qualifying regular runs are counted across this handler’s entries.</p>
             </CardContent>
           </Card>
